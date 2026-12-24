@@ -23,3 +23,8 @@ def test_rejects_truncated_file(comp01_path, tmp_path):
     bad.write_text(text)
     with pytest.raises(ValueError, match="header promises"):
         load_ctt(bad)
+
+
+def test_room_sizes_are_relaxed_only_when_unavoidable(tiny, comp01_path):
+    assert tiny.seats_short == 0
+    assert load_ctt(comp01_path).seats_short == 1

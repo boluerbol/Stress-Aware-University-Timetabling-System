@@ -39,6 +39,8 @@ class Instance:
     blocked: np.ndarray = field(init=False)  # course x period, True if teacher is away
     sizes: np.ndarray = field(init=False)
     capacities: np.ndarray = field(init=False)  # largest room first
+    seats_needed: np.ndarray = field(init=False)  # smallest room size allowed
+    seats_short: int = field(init=False)  # 0 unless the rooms cannot suffice
 
     def __post_init__(self):
         index = {c.id: i for i, c in enumerate(self.courses)}
@@ -68,6 +70,21 @@ class Instance:
 
         self.sizes = np.array([c.students for c in self.courses])
         self.capacities = np.sort([r.capacity for r in self.rooms])[::-1]
+
+        # Rooms must be large enough. Some real problems cannot satisfy that:
+        # comp01 has 64 lectures for the 60 places in its two big rooms. Then we
+        # allow the smallest shortage of seats that makes a solution possible.
+        self.seats_short = next(k for k in range(self.sizes.max() + 1) if self._rooms_suffice(k))
+        self.seats_needed = self.sizes - self.seats_short
+
+    def _rooms_suffice(self, short: int) -> bool:
+        """Do the lectures fit by count, if rooms may be `short` seats too small?"""
+        lectures = np.array([c.lectures for c in self.courses])
+        return all(
+            lectures[self.sizes - short > size].sum()
+            <= self.periods * (self.capacities > size).sum()
+            for size in [0, *self.capacities]
+        )
 
     @property
     def periods(self) -> int:

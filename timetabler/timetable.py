@@ -57,7 +57,7 @@ def find_clashes(tt: Timetable) -> list[str]:
     """Return every broken hard rule in words. An empty list means clash-free."""
     inst = tt.instance
     course = {c.id: c for c in inst.courses}
-    rooms = {r.id for r in inst.rooms}
+    rooms = {r.id: r.capacity for r in inst.rooms}
     problems = []
 
     count = Counter(p.course for p in tt.placements)
@@ -75,6 +75,8 @@ def find_clashes(tt: Timetable) -> list[str]:
             problems.append(f"{p.course} is placed outside the week")
         if (p.course, p.day, p.slot) in unavailable:
             problems.append(f"{p.course} is placed when its teacher is unavailable")
+        if rooms[p.room] + inst.seats_short < course[p.course].students:
+            problems.append(f"Room {p.room} is too small for {p.course}")
         by_period[p.day, p.slot].append(p)
 
     for (day, slot), here in sorted(by_period.items()):
