@@ -50,20 +50,31 @@ class Scorer:
         self.curricula_of = [np.flatnonzero(inst.membership[:, c]) for c in range(len(inst.courses))]
         self.lectures = np.array([c.lectures for c in inst.courses])
         self.min_days = np.array([c.min_days for c in inst.courses])
-        self.bits = 1 << np.arange(inst.slots)
+        # float32 because NumPy multiplies float tables much faster than integer ones.
+        self.bits = (1 << np.arange(inst.slots)).astype(np.float32)
+        self.members = inst.membership.astype(np.float32)
+        self.clash = inst.clash.astype(np.float32)
 
     # -- pieces used by both solvers -----------------------------------------
 
-    def patterns(self, plan: np.ndarray) -> np.ndarray:
+    def patterns(self, plan: np.ndarray, curricula=slice(None)) -> np.ndarray:
         """curriculum x day table of busy-slot patterns."""
-        busy = (self.inst.membership @ plan) > 0
-        return busy.reshape(self.groups, self.inst.days, self.inst.slots) @ self.bits
+        busy = (self.members[curricula] @ plan.astype(np.float32)) > 0
+        slots = busy.reshape(-1, self.inst.days, self.inst.slots).astype(np.float32)
+        return (slots @ self.bits).astype(np.int64)
 
     def clash_counts(self, plan: np.ndarray, c: int) -> np.ndarray:
         """For each period, how many hard rules course c would break there."""
         others = plan[self.inst.clash[c]].sum(axis=0)
         in_use = plan.sum(axis=0) - plan[c]
         return others + self.inst.blocked[c] + (in_use >= len(self.inst.rooms))
+
+    def clashing_courses(self, plan: np.ndarray) -> np.ndarray:
+        """Courses with at least one lecture that breaks a hard rule."""
+        bad = (self.clash @ plan.astype(np.float32)) > 0
+        bad |= self.inst.blocked
+        bad |= plan.sum(axis=0) > len(self.inst.rooms)
+        return np.flatnonzero((bad & plan).any(axis=1))
 
     def unseated(self, plan: np.ndarray) -> np.ndarray:
         """Students without a seat in each period, with the best use of rooms."""
@@ -75,8 +86,8 @@ class Scorer:
 
     def score(self, plan: np.ndarray) -> Score:
         inst = self.inst
-        shared = inst.clash @ plan.astype(np.int64)
-        clashes = (shared * plan).sum() // 2
+        shared = self.clash @ plan.astype(np.float32)
+        clashes = int((shared * plan).sum()) // 2
         clashes += (plan & inst.blocked).sum()
         clashes += np.maximum(plan.sum(axis=0) - len(inst.rooms), 0).sum()
         clashes += np.abs(plan.sum(axis=1) - self.lectures).sum()

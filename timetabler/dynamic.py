@@ -42,7 +42,7 @@ class CoursePlacer:
         seats = s.unseated(with_c) - s.unseated(plan)
         per_slot = (CLASH * clashes + seats).reshape(inst.days, inst.slots)
         costs = per_slot @ self.uses.T
-        patterns = s.patterns(plan)[s.curricula_of[c]]  # curriculum x day
+        patterns = s.patterns(plan, s.curricula_of[c])  # curriculum x day
         if len(patterns):
             combined = patterns[:, :, None] | self.masks
             costs += s.pattern_cost[combined].sum(axis=0)
@@ -104,7 +104,12 @@ def solve(scorer: Scorer, seconds: float, seed: int = 0) -> Archive:
     while (elapsed := time.perf_counter() - start) < seconds:
         temperature = hot * (cold / hot) ** (elapsed / seconds)
         # Remove courses that affect each other, so that they can trade places.
+        # While clashes remain, start from a course that is part of one.
         first = rng.integers(n)
+        if not score.feasible:
+            involved = scorer.clashing_courses(plan)
+            if len(involved):
+                first = rng.choice(involved)
         related = np.flatnonzero(inst.clash[first])
         extra = rng.choice(related, min(len(related), rng.integers(1, 5)), replace=False) if len(
             related
@@ -117,7 +122,11 @@ def solve(scorer: Scorer, seconds: float, seed: int = 0) -> Archive:
             placer.place_course(candidate, c, noise)
         new_score = scorer.score(candidate)
         new_cost = scorer.cost(new_score)
-        if new_cost <= cost or rng.random() < math.exp((cost - new_cost) / temperature):
+        accept = new_cost <= cost or rng.random() < math.exp((cost - new_cost) / temperature)
+        # One step back now and then helps to leave a dead end with clashes.
+        if not score.feasible and new_score.clashes <= score.clashes + 1 and rng.random() < 0.03:
+            accept = True
+        if accept:
             plan, score, cost = candidate, new_score, new_cost
             archive.add(plan, score)
     return archive
