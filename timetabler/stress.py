@@ -117,18 +117,22 @@ def hard_courses(inst: Instance) -> np.ndarray:
 
     ITC-2007 has no difficulty ratings. Teaching hours are only a stand-in.
     """
-    return np.array([c.lectures >= 5 for c in inst.courses])
+    return np.array([c.lectures * c.length >= 5 * inst.periods_per_lecture for c in inst.courses])
 
 
 class WeekModel:
     """Predicts stress for many weeks at once.
+
+    The limits of the features count lectures. Where a lecture takes several short
+    periods, `periods_per_lecture` converts, and half a lecture is rounded up.
 
     A day is a pattern of busy slots, stored as the bits of a number. Everything
     needed about a pattern is worked out once, and the network is asked once for
     each of the 243 combinations of features.
     """
 
-    def __init__(self, net: BayesianNetwork, slots: int):
+    def __init__(self, net: BayesianNetwork, slots: int, periods_per_lecture: int = 1):
+        self.unit = periods_per_lecture
         patterns = np.arange(1 << slots)
         bits = (patterns[:, None] >> np.arange(slots)) & 1
         self.lectures = bits.sum(axis=1)
@@ -136,7 +140,9 @@ class WeekModel:
         last = slots - 1 - bits[:, ::-1].argmax(axis=1)
         self.gaps = np.where(self.lectures > 0, last - first + 1 - self.lectures, 0)
         self.edges = bits[:, 0] + bits[:, -1]
-        self.pairs = np.bitwise_count(patterns & (patterns >> 1)).astype(int)
+        # Neighbouring lectures: every unbroken run of n lectures holds n - 1 pairs.
+        runs = np.bitwise_count(patterns & ~(patterns >> 1)).astype(int)
+        self.pairs = np.maximum(self.in_lectures(self.lectures) - runs, 0)
         self.limits = [np.array(limits[1:]) for _, limits in FEATURES.values()]
 
         self.table = np.empty((3,) * len(FEATURES))
@@ -144,11 +150,14 @@ class WeekModel:
             evidence = {f: FEATURES[f][0][s] for f, s in zip(FEATURES, states)}
             self.table[states] = stress_score(net.query("Stress", evidence))
 
+    def in_lectures(self, periods: np.ndarray) -> np.ndarray:
+        return (2 * periods + self.unit) // (2 * self.unit)
+
     def features(self, busy: np.ndarray, hard: np.ndarray) -> list[np.ndarray]:
         """The five features. Both inputs hold one day pattern per last axis."""
         return [
-            self.lectures[busy].max(axis=-1),
-            self.gaps[busy].sum(axis=-1),
+            self.in_lectures(self.lectures[busy].max(axis=-1)),
+            self.in_lectures(self.gaps[busy].sum(axis=-1)),
             self.edges[busy].sum(axis=-1),
             (busy > 0).sum(axis=-1),
             self.pairs[hard].sum(axis=-1),

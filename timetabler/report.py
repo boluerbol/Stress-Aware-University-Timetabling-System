@@ -15,6 +15,7 @@ def as_data(options: list[Option]) -> dict:
         "days": [DAY_NAMES[d] if d < 7 else f"Day {d + 1}" for d in range(inst.days)],
         "slots": inst.slots,
         "curricula": inst.curricula,
+        "lengths": {c.id: c.length for c in inst.courses},
         "seatsShort": inst.seats_short,
         "options": [
             {
@@ -60,6 +61,7 @@ select { font: inherit; padding: .25rem; }
 table { border-collapse: collapse; width: 100%; min-width: 34rem; table-layout: fixed; }
 th, td { border: 1px solid var(--line); padding: .5rem; text-align: left; vertical-align: top; height: 2.75rem; }
 th { font-weight: 600; }
+td { overflow-wrap: anywhere; }
 td.busy { background: var(--cell); }
 td small { display: block; }
 </style>
@@ -94,10 +96,10 @@ groups.forEach(g => select.append(el("option", g)));
 
 data.options.forEach((o, i) => {
   const b = el("button", undefined, "option");
-  b.append(el("span", `Option ${i + 1}`), el("strong", `${o.stress} stress`),
+  b.append(el("span", o.approach === "current" ? "Timetable in use now" : `Option ${i + 1}`), el("strong", `${o.stress} stress`),
     el("span", `Average group ${o.mean}, worst-off ${o.worst}`),
     el("span", `Competition penalty ${o.penalty}`),
-    el("span", o.approach === "A" ? "Approach A, constraint search" : "Approach B, genetic algorithm"));
+    el("span", { A: "Approach A, constraint search", B: "Approach B, genetic algorithm" }[o.approach] || "For comparison"));
   b.addEventListener("click", () => { current = i; draw(); });
   document.getElementById("options").append(b);
 });
@@ -118,9 +120,9 @@ function draw() {
     const row = el("tr");
     row.append(el("th", slot + 1));
     data.days.forEach((_, day) => {
-      const hit = o.lectures.find(l => l[1] === day && l[2] === slot && courses.includes(l[0]));
+      const hit = o.lectures.find(l => l[1] === day && l[2] <= slot && slot < l[2] + data.lengths[l[0]] && courses.includes(l[0]));
       const cell = el("td", hit ? hit[0] : "", hit ? "busy" : "");
-      if (hit) cell.append(el("small", `Room ${hit[3]}`));
+      if (hit && hit[3]) cell.append(el("small", `Room ${hit[3]}`));
       row.append(cell);
     });
     grid.append(row);

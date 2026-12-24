@@ -36,6 +36,12 @@ def assign_rooms(inst: Instance, plan: np.ndarray) -> list[Placement]:
     """
     usual: dict[int, Counter] = defaultdict(Counter)
     placements = []
+    if inst.rooms_fixed:
+        for c, period in np.argwhere(plan):
+            course = inst.courses[c]
+            day, slot = divmod(int(period), inst.slots)
+            placements.append(Placement(course.id, day, slot, " + ".join(course.fixed_rooms)))
+        return placements
     for period in range(inst.periods):
         free = sorted(inst.rooms, key=lambda r: r.capacity)
         for c in sorted(np.flatnonzero(plan[:, period]), key=lambda c: -inst.sizes[c]):
@@ -58,6 +64,8 @@ def find_clashes(tt: Timetable) -> list[str]:
     inst = tt.instance
     course = {c.id: c for c in inst.courses}
     rooms = {r.id: r.capacity for r in inst.rooms}
+    if inst.rooms_fixed:
+        rooms = {" + ".join(c.fixed_rooms): float("inf") for c in inst.courses}
     problems = []
 
     count = Counter(p.course for p in tt.placements)
@@ -71,20 +79,35 @@ def find_clashes(tt: Timetable) -> list[str]:
         if p.course not in course or p.room not in rooms:
             problems.append(f"Unknown course or room in {p}")
             continue
-        if not (0 <= p.day < inst.days and 0 <= p.slot < inst.slots):
+        during = range(p.slot, p.slot + course[p.course].length)
+        if not (0 <= p.day < inst.days and 0 <= p.slot and during[-1] < inst.slots):
             problems.append(f"{p.course} is placed outside the week")
-        if (p.course, p.day, p.slot) in unavailable:
+        if any((p.course, p.day, slot) in unavailable for slot in during):
             problems.append(f"{p.course} is placed when its teacher is unavailable")
+        if inst.rooms_fixed and p.room != " + ".join(course[p.course].fixed_rooms):
+            problems.append(f"{p.course} is not in its own room")
         if rooms[p.room] + inst.seats_short < course[p.course].students:
             problems.append(f"Room {p.room} is too small for {p.course}")
-        by_period[p.day, p.slot].append(p)
+        for slot in during:
+            by_period[p.day, slot].append(p)
+
+    days_of = defaultdict(Counter)
+    for p in tt.placements:
+        days_of[p.course][p.day] += 1
+    for a, b in inst.different_days:
+        for day, n in days_of[a].items():
+            if (n > 1 if a == b else days_of[b][day]):
+                problems.append(f"{a} and {b} are both on day {day + 1}")
 
     for (day, slot), here in sorted(by_period.items()):
         when = f"day {day + 1}, slot {slot + 1}"
-        for room, n in Counter(p.room for p in here).items():
+        used = Counter(r for p in here for r in course[p.course].fixed_rooms or [p.room] if r)
+        for room, n in used.items():
             if n > 1:
                 problems.append(f"Room {room} is used {n} times on {when}")
-        for teacher, n in Counter(course[p.course].teacher for p in here).items():
+        for teacher, n in Counter(
+            t for p in here for t in (course[p.course].teacher, *course[p.course].co_teachers)
+        ).items():
             if n > 1:
                 problems.append(f"Teacher {teacher} has {n} lectures on {when}")
         for name, members in inst.curricula.items():
@@ -98,6 +121,7 @@ def itc_penalties(tt: Timetable) -> dict[str, int]:
     """The four soft penalties of the ITC-2007 competition (lower is better)."""
     inst = tt.instance
     capacity = {r.id: r.capacity for r in inst.rooms}
+    length = {c.id: c.length for c in inst.courses}
     size = {c.id: c.students for c in inst.courses}
     days, used_rooms = defaultdict(set), defaultdict(set)
     for p in tt.placements:
@@ -106,10 +130,16 @@ def itc_penalties(tt: Timetable) -> dict[str, int]:
 
     isolated = 0
     for members in inst.curricula.values():
-        busy = {(p.day, p.slot) for p in tt.placements if p.course in members}
+        busy = {
+            (p.day, p.slot + k)
+            for p in tt.placements if p.course in members
+            for k in range(length[p.course])
+        }
         isolated += sum((d, s - 1) not in busy and (d, s + 1) not in busy for d, s in busy)
     return {
-        "room_capacity": sum(max(0, size[p.course] - capacity[p.room]) for p in tt.placements),
+        "room_capacity": 0 if inst.rooms_fixed else sum(
+            max(0, size[p.course] - capacity[p.room]) for p in tt.placements
+        ),
         "min_working_days": 5 * sum(max(0, c.min_days - len(days[c.id])) for c in inst.courses),
         "compactness": 2 * isolated,
         "room_stability": sum(len(r) - 1 for r in used_rooms.values()),

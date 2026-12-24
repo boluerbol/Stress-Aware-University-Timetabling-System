@@ -1,4 +1,16 @@
-"""Reads a timetabling problem in the ITC-2007 track 3 (.ctt) format."""
+"""Reads a timetabling problem in the ITC-2007 track 3 (.ctt) format.
+
+Four optional sections go beyond that format. A real timetable needed them:
+
+    LESSON_LENGTHS   <course> <periods>      each lesson fills that many periods
+    CO_TEACHERS      <course> <teacher> ...  more teachers busy at the same time
+    FIXED_ROOMS      <course> <room> ...     the rooms are given, not chosen
+    DIFFERENT_DAYS   <course> <course>       never on the same day; a course named
+                                             twice has at most one lesson a day
+
+and one optional header line, Periods_per_lecture: how many short periods make
+one lecture for the stress model (1 if absent).
+"""
 
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -13,6 +25,9 @@ class Course:
     lectures: int
     min_days: int
     students: int
+    length: int = 1  # periods that one lesson fills
+    co_teachers: tuple[str, ...] = ()
+    fixed_rooms: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -32,11 +47,16 @@ class Instance:
     rooms: list[Room]
     curricula: dict[str, list[str]]  # groups of courses taken by the same students
     unavailable: list[tuple[str, int, int]]
+    periods_per_lecture: int = 1
+    different_days: list[tuple[str, str]] = field(default_factory=list)
 
     # Tables derived from the fields above, used by the solvers.
     membership: np.ndarray = field(init=False)  # curriculum x course, 0/1
     clash: np.ndarray = field(init=False)  # course x course, True if never together
-    blocked: np.ndarray = field(init=False)  # course x period, True if teacher is away
+    blocked: np.ndarray = field(init=False)  # course x period, True if no lesson may start
+    apart: np.ndarray = field(init=False)  # course x course, True if never on the same day
+    lengths: np.ndarray = field(init=False)
+    rooms_fixed: bool = field(init=False)  # rooms are given for the whole problem
     sizes: np.ndarray = field(init=False)
     capacities: np.ndarray = field(init=False)  # largest room first
     seats_needed: np.ndarray = field(init=False)  # smallest room size allowed
@@ -56,8 +76,16 @@ class Instance:
                 self.membership[q, index[cid]] = 1
 
         same_students = (self.membership.T @ self.membership) > 0
-        teachers = np.array([c.teacher for c in self.courses])
-        self.clash = same_students | (teachers[:, None] == teachers[None, :])
+        self.apart = np.zeros((n, n), dtype=bool)
+        for a, b in self.different_days:
+            self.apart[index[a], index[b]] = self.apart[index[b], index[a]] = True
+        self.lengths = np.array([c.length for c in self.courses])
+        self.rooms_fixed = any(c.fixed_rooms for c in self.courses)
+        if self.lengths.max() > 1 and not self.rooms_fixed:
+            raise ValueError("Lessons longer than one period need FIXED_ROOMS")
+        self.clash = same_students | self._share([(c.teacher, *c.co_teachers) for c in self.courses])
+        if self.rooms_fixed:
+            self.clash |= self._share([c.fixed_rooms for c in self.courses])
         np.fill_diagonal(self.clash, False)
 
         self.blocked = np.zeros((n, self.periods), dtype=bool)
@@ -66,16 +94,40 @@ class Instance:
                 raise ValueError(f"Unavailability for unknown course {cid}")
             if not (0 <= day < self.days and 0 <= slot < self.slots):
                 raise ValueError(f"Unavailability of {cid} is outside the week")
-            self.blocked[index[cid], day * self.slots + slot] = True
+            # A longer lesson must not reach into this period either.
+            first = max(0, slot - self.courses[index[cid]].length + 1)
+            self.blocked[index[cid], day * self.slots + first : day * self.slots + slot + 1] = True
+        for c, length in enumerate(self.lengths):  # no lesson runs past the end of a day
+            self.blocked[c, np.arange(self.periods) % self.slots + length > self.slots] = True
 
         self.sizes = np.array([c.students for c in self.courses])
         self.capacities = np.sort([r.capacity for r in self.rooms])[::-1]
 
+        if self.rooms_fixed:
+            self.seats_short, self.seats_needed = 0, np.zeros(n, dtype=int)
+            return
         # Rooms must be large enough. Some real problems cannot satisfy that:
         # comp01 has 64 lectures for the 60 places in its two big rooms. Then we
         # allow the smallest shortage of seats that makes a solution possible.
         self.seats_short = next(k for k in range(self.sizes.max() + 1) if self._rooms_suffice(k))
         self.seats_needed = self.sizes - self.seats_short
+
+    @staticmethod
+    def _share(names) -> np.ndarray:
+        """course x course, True if the two have a name in common."""
+        number = {name: i for i, name in enumerate(sorted({x for group in names for x in group}))}
+        has = np.zeros((len(names), len(number)), dtype=np.int64)
+        for c, group in enumerate(names):
+            has[c, [number[x] for x in group]] = 1
+        return (has @ has.T) > 0
+
+    def occupied(self, starts: np.ndarray) -> np.ndarray:
+        """From when lessons start to how many lessons of a course run in each period."""
+        busy = starts.astype(np.float32)
+        for k in range(1, self.lengths.max()):
+            longer = self.lengths > k
+            busy[longer, k:] += starts[longer, :-k]
+        return busy
 
     def _rooms_suffice(self, short: int) -> bool:
         """Do the lectures fit by count, if rooms may be `short` seats too small?"""
@@ -112,8 +164,16 @@ def load_ctt(path) -> Instance:
             sections[current].append(line.split())
 
     try:
+        length, co_teachers, fixed_rooms = (
+            {r[0]: r[1:] for r in sections.get(name, [])}
+            for name in ("LESSON_LENGTHS", "CO_TEACHERS", "FIXED_ROOMS")
+        )
         courses = [
-            Course(r[0], r[1], int(r[2]), int(r[3]), int(r[4])) for r in sections["COURSES"]
+            Course(
+                r[0], r[1], int(r[2]), int(r[3]), int(r[4]), int(length.get(r[0], [1])[0]),
+                tuple(co_teachers.get(r[0], ())), tuple(fixed_rooms.get(r[0], ())),
+            )
+            for r in sections["COURSES"]
         ]
         rooms = [Room(r[0], int(r[1])) for r in sections["ROOMS"]]
         curricula = {r[0]: r[2:] for r in sections["CURRICULA"]}
@@ -122,13 +182,25 @@ def load_ctt(path) -> Instance:
         ]
         expected = [int(header[k]) for k in ("Courses", "Rooms", "Curricula", "Constraints")]
         days, slots = int(header["Days"]), int(header["Periods_per_day"])
+        per_lecture = int(header.get("Periods_per_lecture", 1))
     except (KeyError, IndexError) as error:
         raise ValueError(f"{path} is not a valid .ctt file: {error!r}") from error
 
     found = [len(courses), len(rooms), len(curricula), len(unavailable)]
     if found != expected:
         raise ValueError(f"{path}: header promises {expected}, file contains {found}")
+    different_days = [tuple(r) for r in sections.get("DIFFERENT_DAYS", [])]
+    known, room_ids = {c.id for c in courses}, {r.id for r in rooms}
+    for extra in (length, co_teachers, fixed_rooms):
+        if not extra.keys() <= known:
+            raise ValueError(f"{path}: unknown course {sorted(extra.keys() - known)[0]}")
+    if any(len(pair) != 2 or not set(pair) <= known for pair in different_days):
+        raise ValueError(f"{path}: DIFFERENT_DAYS needs two known courses per line")
+    for c in courses:
+        if c.length < 1 or not set(c.fixed_rooms) <= room_ids:
+            raise ValueError(f"{path}: wrong length or unknown room for {c.id}")
     for r in sections["CURRICULA"]:
         if int(r[1]) != len(r) - 2:
             raise ValueError(f"{path}: curriculum {r[0]} has the wrong number of courses")
-    return Instance(header["Name"], days, slots, courses, rooms, curricula, unavailable)
+    return Instance(header["Name"], days, slots, courses, rooms, curricula, unavailable,
+                    per_lecture, different_days)
