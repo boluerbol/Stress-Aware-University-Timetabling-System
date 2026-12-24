@@ -4,9 +4,9 @@ import io
 import pytest
 from streamlit.testing.v1 import AppTest
 
-import app
 from tests.test_lengths import PROBLEM
 from tests.conftest import DATA
+from timetabler import page as app
 from timetabler.instance import load_ctt
 
 

@@ -35,6 +35,8 @@ On Linux or macOS the second line is `source .venv/bin/activate`.
 Without the app, `python -m timetabler data/itc2007/comp01.ctt --seconds 60` writes
 the three options to an HTML page and prints where it is.
 
+[docs/DEPLOY.md](docs/DEPLOY.md) explains how to put the app online.
+
 ## Test it
 
 ```
@@ -47,7 +49,7 @@ python -m experiments.compare comp01 comp02 --seconds 20 --seeds 2
 
 | File | What it does |
 | --- | --- |
-| `app.py` | the web app |
+| `app.py`, `timetabler/page.py` | the web app |
 | `timetabler/instance.py` | reads a problem file |
 | `timetabler/csp.py` | constraint solver |
 | `timetabler/approach_a.py` | restarts and local search |
