@@ -163,8 +163,8 @@ feel. That needs data with both timetables and stress.
 ## First results
 
 24 December 2026, on a 4-core cloud machine, not the laptop. Small runs, so
-treat them as a first look. They were made before two later changes to the
-solver (see `docs/COLLEGE.md` and the Git history) and should be repeated.
+treat them as a first look. The table of approaches was repeated after the
+last changes to the solver. The list of solver techniques was not yet.
 
 **Solver techniques** (4 runs of up to 3 seconds, comp01, comp02, comp05, comp11):
 
