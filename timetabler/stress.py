@@ -160,6 +160,22 @@ class WeekModel:
         return self.table[states]
 
 
+def reasons(values: list[int]) -> list[str]:
+    """In words, the features that raise the stress score, given their values."""
+    texts = [
+        "lectures on the longest day ({})",
+        "idle slots between classes ({})",
+        "lectures in the first or last slot ({})",
+        "days with classes ({})",
+        "hard lectures back to back ({})",
+    ]
+    return [
+        text.format(value)
+        for text, value, (_, limits) in zip(texts, values, FEATURES.values())
+        if value >= limits[1]
+    ]
+
+
 def variations() -> dict[str, Parameters]:
     """Other reasonable choices for the ASSUMED numbers, to test how much they matter."""
     base = Parameters()

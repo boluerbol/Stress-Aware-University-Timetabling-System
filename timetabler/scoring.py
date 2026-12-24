@@ -1,9 +1,7 @@
-"""Fast scoring shared by both solvers.
+"""Fast scoring shared by both approaches.
 
-A plan is a course x period table of True/False. The students of one curriculum
-see one day as a pattern of busy slots, for example 011010. There are only
-2^slots patterns, so the stress of every pattern is worked out once by the
-Bayesian network and then looked up.
+A plan is a course x period table of True/False. Rooms are left out because the
+best rooms for a set of lectures follow from their sizes (see assign_rooms).
 """
 
 from dataclasses import dataclass
@@ -11,95 +9,115 @@ from dataclasses import dataclass
 import numpy as np
 
 from .instance import Instance
+from .stress import WeekModel, hard_courses
 
-CLASH = 1_000_000.0  # one broken hard rule outweighs any amount of comfort
-STRESS = 1000.0  # weight of the mean stress score, which lies between 0 and 1
-
-
-def isolated_lectures(slots: int) -> np.ndarray:
-    """For each day pattern, how many lectures have no neighbour."""
-    masks = np.arange(1 << slots)
-    alone = masks & ~(masks << 1) & ~(masks >> 1)
-    return np.bitwise_count(alone).astype(float)
+VIOLATION = 1_000_000.0  # one broken hard rule outweighs everything else
+WORST_SHARE = 0.25  # weight of the worst-off group, the rest is the average
 
 
 @dataclass
 class Score:
-    clashes: int
-    stress: float  # mean over all curricula and days, between 0 and 1
-    comfort: float  # ITC soft penalties except room stability
+    violations: int
+    mean_stress: float  # average over the student groups, 0 to 1
+    worst_stress: float  # the group that is worst off
+    penalty: float  # ITC-2007 soft penalty, except room stability
 
     @property
-    def feasible(self) -> bool:
-        return self.clashes == 0
+    def stress(self) -> float:
+        return (1 - WORST_SHARE) * self.mean_stress + WORST_SHARE * self.worst_stress
 
 
 class Scorer:
-    def __init__(self, inst: Instance, stress_table: np.ndarray, stress_weight: float = STRESS):
-        if len(stress_table) != 1 << inst.slots:
-            raise ValueError("Stress table does not match the number of slots per day")
-        self.inst = inst
-        self.stress_table = np.asarray(stress_table, dtype=float)
-        self.stress_weight = stress_weight
-        self.groups = len(inst.curricula)
-        self.isolated = isolated_lectures(inst.slots)
-        # Cost of one curriculum having one day pattern, in objective units.
-        self.pattern_cost = (
-            stress_weight * self.stress_table / (self.groups * inst.days) + 2 * self.isolated
-        )
-        self.curricula_of = [np.flatnonzero(inst.membership[:, c]) for c in range(len(inst.courses))]
+    """cost = 1,000,000 x broken rules + stress_weight x stress + ITC penalty"""
+
+    def __init__(self, inst: Instance, model: WeekModel, stress_weight: float):
+        self.inst, self.model, self.stress_weight = inst, model, stress_weight
+        self.hard = hard_courses(inst)
         self.lectures = np.array([c.lectures for c in inst.courses])
         self.min_days = np.array([c.min_days for c in inst.courses])
-        # float32 because NumPy multiplies float tables much faster than integer ones.
-        self.bits = (1 << np.arange(inst.slots)).astype(np.float32)
+        self.curricula_of = [np.flatnonzero(m) for m in inst.membership.T]
+        # float32 because NumPy multiplies float tables much faster than integers.
         self.members = inst.membership.astype(np.float32)
         self.clash = inst.clash.astype(np.float32)
+        self.bits = (1 << np.arange(inst.slots)).astype(np.float32)
+        patterns = np.arange(1 << inst.slots)
+        self.isolated = np.bitwise_count(patterns & ~(patterns << 1) & ~(patterns >> 1)).astype(int)
 
-    # -- pieces used by both solvers -----------------------------------------
+    def patterns(self, plan: np.ndarray, curricula=slice(None)) -> tuple[np.ndarray, np.ndarray]:
+        """Two curriculum x day tables of slot patterns: all lectures, hard lectures."""
+        members, plan = self.members[curricula], plan.astype(np.float32)
+        shape = (-1, self.inst.days, self.inst.slots)
+        return tuple(
+            (((m @ plan) > 0).reshape(shape).astype(np.float32) @ self.bits).astype(np.int64)
+            for m in (members, members * self.hard)
+        )
 
-    def patterns(self, plan: np.ndarray, curricula=slice(None)) -> np.ndarray:
-        """curriculum x day table of busy-slot patterns."""
-        busy = (self.members[curricula] @ plan.astype(np.float32)) > 0
-        slots = busy.reshape(-1, self.inst.days, self.inst.slots).astype(np.float32)
-        return (slots @ self.bits).astype(np.int64)
+    def _group_cost(self, busy, hard):
+        """Cost per student group of its week, in the units of the objective."""
+        cost = 2.0 * self.isolated[busy].sum(axis=-1)
+        if self.stress_weight:
+            cost += self.stress_weight * self.model.stress(busy, hard) / len(self.members)
+        return cost
 
-    def clash_counts(self, plan: np.ndarray, c: int) -> np.ndarray:
-        """For each period, how many hard rules course c would break there."""
+    def room_problems(self, plan: np.ndarray) -> np.ndarray:
+        """For each period, how many lectures cannot get a large enough room."""
+        needed = np.sort(plan * self.inst.seats_needed[:, None], axis=0)[::-1]
+        rooms = self.inst.capacities[: len(needed), None]
+        short = (needed[: len(rooms)] > rooms).sum(axis=0)
+        return short + np.maximum(plan.sum(axis=0) - len(self.inst.rooms), 0)
+
+    def violations_if_placed(self, plan: np.ndarray, c: int) -> np.ndarray:
+        """For each period, the hard rules broken by a lecture of c there."""
         others = plan[self.inst.clash[c]].sum(axis=0)
-        in_use = plan.sum(axis=0) - plan[c]
-        return others + self.inst.blocked[c] + (in_use >= len(self.inst.rooms))
+        without, with_c = plan.copy(), plan.copy()
+        without[c], with_c[c] = False, True
+        rooms = self.room_problems(with_c) - self.room_problems(without)
+        return others + self.inst.blocked[c] + rooms
 
-    def clashing_courses(self, plan: np.ndarray) -> np.ndarray:
-        """Courses with at least one lecture that breaks a hard rule."""
+    def misplaced(self, plan: np.ndarray) -> np.ndarray:
+        """Courses with at least one lecture in a clash."""
         bad = (self.clash @ plan.astype(np.float32)) > 0
         bad |= self.inst.blocked
-        bad |= plan.sum(axis=0) > len(self.inst.rooms)
+        bad |= self.room_problems(plan) > 0
         return np.flatnonzero((bad & plan).any(axis=1))
 
-    def unseated(self, plan: np.ndarray) -> np.ndarray:
-        """Students without a seat in each period, with the best use of rooms."""
-        sizes = np.sort(plan * self.inst.sizes[:, None], axis=0)[::-1]
-        rooms = len(self.inst.rooms)
-        return np.maximum(sizes[:rooms] - self.inst.capacities[: len(sizes), None], 0).sum(axis=0)
-
-    # -- the whole objective --------------------------------------------------
+    def placement_costs(self, plan: np.ndarray, c: int) -> np.ndarray:
+        """For each period, the cost of adding one lecture of course c there."""
+        inst = self.inst
+        cost = VIOLATION * (self.violations_if_placed(plan, c) + 10.0 * plan[c])
+        busy, hard = self.patterns(plan, self.curricula_of[c])
+        if len(busy):
+            # One copy of the affected weeks for every period we could choose.
+            period = np.arange(inst.periods)
+            day, bit = period // inst.slots, 1 << (period % inst.slots)
+            new_busy = np.repeat(busy[None], inst.periods, axis=0)
+            new_busy[period, :, day] |= bit[:, None]
+            new_hard = np.repeat(hard[None], inst.periods, axis=0)
+            if self.hard[c]:
+                new_hard[period, :, day] |= bit[:, None]
+            cost += self._group_cost(new_busy, new_hard).sum(axis=1)
+        used = plan[c].reshape(inst.days, inst.slots).any(axis=1)
+        if used.sum() < self.min_days[c]:
+            cost += 5 * np.repeat(used, inst.slots)
+        return cost
 
     def score(self, plan: np.ndarray) -> Score:
         inst = self.inst
-        shared = self.clash @ plan.astype(np.float32)
-        clashes = int((shared * plan).sum()) // 2
-        clashes += (plan & inst.blocked).sum()
-        clashes += np.maximum(plan.sum(axis=0) - len(inst.rooms), 0).sum()
-        clashes += np.abs(plan.sum(axis=1) - self.lectures).sum()
+        violations = int(((self.clash @ plan.astype(np.float32)) * plan).sum()) // 2
+        violations += (plan & inst.blocked).sum() + self.room_problems(plan).sum()
+        violations += np.abs(plan.sum(axis=1) - self.lectures).sum()
 
-        patterns = self.patterns(plan)
+        busy, hard = self.patterns(plan)
+        stress = self.model.stress(busy, hard)
         days_used = plan.reshape(len(plan), inst.days, inst.slots).any(axis=2).sum(axis=1)
-        comfort = (
-            2 * self.isolated[patterns].sum()
-            + self.unseated(plan).sum()
+        sizes = np.sort(plan * inst.sizes[:, None], axis=0)[::-1]
+        rooms = inst.capacities[: len(sizes), None]
+        penalty = (
+            2 * self.isolated[busy].sum()
             + 5 * np.maximum(self.min_days - days_used, 0).sum()
+            + np.maximum(sizes[: len(rooms)] - rooms, 0).sum()
         )
-        return Score(int(clashes), float(self.stress_table[patterns].mean()), float(comfort))
+        return Score(int(violations), float(stress.mean()), float(stress.max()), float(penalty))
 
-    def cost(self, score: Score) -> float:
-        return CLASH * score.clashes + self.stress_weight * score.stress + score.comfort
+    def cost(self, s: Score) -> float:
+        return VIOLATION * s.violations + self.stress_weight * s.stress + s.penalty
