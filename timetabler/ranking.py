@@ -1,6 +1,8 @@
 """Runs both approaches and picks the three least stressful, different timetables."""
 
+import os
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass
 from multiprocessing import get_context
 
@@ -36,6 +38,27 @@ def _run(solve, inst, model, weight, seconds, seed):
     return solve(Scorer(inst, model, weight), seconds, seed)
 
 
+@contextmanager
+def one_thread_each():
+    """New processes started inside use one thread for matrix products.
+
+    Otherwise each of them starts a thread per CPU core. With four runs side by
+    side on four cores, those threads got in each other's way so much that one
+    step took about 20 times longer.
+    """
+    names = ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS")
+    before = {n: os.environ.get(n) for n in names}
+    os.environ.update(dict.fromkeys(names, "1"))
+    try:
+        yield
+    finally:
+        for n, value in before.items():
+            if value is None:
+                del os.environ[n]
+            else:
+                os.environ[n] = value
+
+
 def generate(inst: Instance, model: WeekModel, seconds: float, seed: int = 0,
              approaches: str = "AB", stress_weight: float = STRESS_WEIGHT):
     """Candidates as (approach, score, plan). Every run gets its own CPU core."""
@@ -43,9 +66,22 @@ def generate(inst: Instance, model: WeekModel, seconds: float, seed: int = 0,
     if "B" in approaches:
         jobs += [("B", approach_b.solve, stress_weight, 1000 * seed + i) for i in range(POPULATIONS)]
     # "spawn" is what Windows does. Using it everywhere avoids surprises there.
-    with ProcessPoolExecutor(len(jobs), mp_context=get_context("spawn")) as pool:
+    with one_thread_each(), ProcessPoolExecutor(len(jobs), mp_context=get_context("spawn")) as pool:
         runs = [(name, pool.submit(_run, a, inst, model, w, seconds, s)) for name, a, w, s in jobs]
         return [(name, score, plan) for name, run in runs for score, plan in run.result()]
+
+
+def make_option(scorer: Scorer, name: str, plan: np.ndarray) -> Option:
+    """Everything shown about one timetable. Raises if it has a clash."""
+    inst, model = scorer.inst, scorer.model
+    tt = Timetable(inst, assign_rooms(inst, plan), name)
+    problems = find_clashes(tt)
+    if problems:
+        raise RuntimeError(f"{name} has a clash: {problems[0]}")
+    busy, hard = scorer.patterns(plan)
+    features = np.array(model.features(busy, hard)).T.tolist()
+    return Option(tt, plan, scorer.score(plan), itc_penalties(tt), model.stress(busy, hard),
+                  [reasons(f) for f in features])
 
 
 def top_options(inst: Instance, model: WeekModel, candidates, count: int = 3,
@@ -58,19 +94,10 @@ def top_options(inst: Instance, model: WeekModel, candidates, count: int = 3,
     scorer = Scorer(inst, model, stress_weight)
     ordered = sorted(candidates, key=lambda c: scorer.cost(c[1]))
     chosen: list[Option] = []
-    for name, score, plan in ordered:
+    for name, _, plan in ordered:
         if any(difference(plan, o.plan) < MIN_DIFFERENCE for o in chosen):
             continue
-        tt = Timetable(inst, assign_rooms(inst, plan), name)
-        problems = find_clashes(tt)
-        if problems:
-            raise RuntimeError(f"Approach {name} returned a clash: {problems[0]}")
-        busy, hard = scorer.patterns(plan)
-        features = np.array(model.features(busy, hard)).T.tolist()
-        chosen.append(
-            Option(tt, plan, score, itc_penalties(tt), model.stress(busy, hard),
-                   [reasons(f) for f in features])
-        )
+        chosen.append(make_option(scorer, name, plan))
         if len(chosen) == count:
             break
     return sorted(chosen, key=lambda o: o.score.stress)
