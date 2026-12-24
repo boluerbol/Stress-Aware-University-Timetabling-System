@@ -19,6 +19,7 @@ from timetabler.timetable import read_solution
 FOLDERS = [Path(__file__).parent / "data" / name for name in ("college", "itc2007")]
 APPROACHES = {
     "A": "Approach A, constraint search",
+    "A+": "Approach A, stress-aware",
     "B": "Approach B, genetic algorithm",
     "current": "Made by the college",
 }

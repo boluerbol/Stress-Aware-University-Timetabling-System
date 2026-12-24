@@ -52,8 +52,12 @@ repaired where lectures clash. The child replaces the worst one if it is better.
     cost = 1,000,000 x broken rules + 500 x stress + competition penalty
 
 The weight 500 is our choice (`--stress-weight`). It makes one point of stress
-worth 5 penalty points, and the slider in the app changes it. B runs three times side by side, because one run ends
+worth 5 penalty points, and the slider in the app changes it. B runs twice side by side, because one run ends
 with nearly identical timetables.
+
+The app and the command line also run a third variant, **A stress-aware**: the
+local search of A with the same cost formula. It is the stretch goal of the
+proposal and is always labelled, so that the comparison of A and B stays clear.
 
 ## The Bayesian network
 

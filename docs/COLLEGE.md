@@ -71,6 +71,9 @@ teachers only on their current days, two random seeds. Lower is better.
 | B, genetic | 53.4 and 53.7 | 51.6 and 52.1 | 58.7 and 58.5 | 26 / 9 and 20 / 13 |
 | A, stress-aware local search | 52.0 and 51.8 | 50.0 and 50.2 | 57.8 and 56.8 | 29 / 3 and 29 / 2 |
 
+These runs used three populations of B. The program now runs two, plus
+stress-aware A.
+
 - The people who made the current timetable did well: it beats approach A
   without the stress score, and approach B improves on it by less than 1 point.
 - Stress-aware A is 2.3 to 2.5 points calmer. The scale of the model only runs

@@ -54,7 +54,7 @@ def main() -> None:
             candidates = [("A", score, plan) for run in runs for score, plan in run.result()]
     else:
         candidates = generate(inst, model, args.seconds, args.seed, stress_weight=args.stress_weight)
-    for name in "AB":
+    for name in ("A", "A+", "B"):
         found = [c for c in candidates if c[0] == name]
         if found:
             best = min(found, key=lambda c: scorer.cost(c[1]))[1]

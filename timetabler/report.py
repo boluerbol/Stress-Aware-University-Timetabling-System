@@ -99,7 +99,7 @@ data.options.forEach((o, i) => {
   b.append(el("span", o.approach === "current" ? "Timetable in use now" : `Option ${i + 1}`), el("strong", `${o.stress} stress`),
     el("span", `Average group ${o.mean}, worst-off ${o.worst}`),
     el("span", `Competition penalty ${o.penalty}`),
-    el("span", { A: "Approach A, constraint search", B: "Approach B, genetic algorithm" }[o.approach] || "For comparison"));
+    el("span", { A: "Approach A, constraint search", "A+": "Approach A, stress-aware", B: "Approach B, genetic algorithm" }[o.approach] || "For comparison"));
   b.addEventListener("click", () => { current = i; draw(); });
   document.getElementById("options").append(b);
 });

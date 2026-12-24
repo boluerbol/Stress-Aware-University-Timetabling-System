@@ -16,7 +16,7 @@ from .timetable import Timetable, assign_rooms, find_clashes, itc_penalties
 
 STRESS_WEIGHT = 500.0  # default: 1 point of stress (of 100) is worth 5 penalty points
 MIN_DIFFERENCE = 0.15  # share of lectures that must differ between two options
-POPULATIONS = 3  # separate runs of B, because one run converges to one timetable
+POPULATIONS = 2  # separate runs of B, because one run converges to one timetable
 
 
 @dataclass
@@ -34,8 +34,8 @@ def difference(a: np.ndarray, b: np.ndarray) -> float:
     return float((a & ~b).sum() / a.sum())
 
 
-def _run(solve, inst, model, weight, seconds, seed):
-    return solve(Scorer(inst, model, weight), seconds, seed)
+def _run(solve, inst, model, weight, seconds, seed, options):
+    return solve(Scorer(inst, model, weight), seconds, seed, **options)
 
 
 @contextmanager
@@ -61,13 +61,22 @@ def one_thread_each():
 
 def generate(inst: Instance, model: WeekModel, seconds: float, seed: int = 0,
              approaches: str = "AB", stress_weight: float = STRESS_WEIGHT):
-    """Candidates as (approach, score, plan). Every run gets its own CPU core."""
-    jobs = [("A", approach_a.solve, 0.0, seed)] if "A" in approaches else []
+    """Candidates as (approach, score, plan). Every run gets its own CPU core.
+
+    "A+" is approach A with the stress score in its local search, the stretch
+    goal of the proposal. It makes few timetables, so that each gets more time.
+    """
+    jobs = []
+    if "A" in approaches:
+        jobs.append(("A", approach_a.solve, 0.0, seed, {}))
+        if stress_weight:
+            jobs.append(("A+", approach_a.solve, stress_weight, seed + 1, {"count": 2}))
     if "B" in approaches:
-        jobs += [("B", approach_b.solve, stress_weight, 1000 * seed + i) for i in range(POPULATIONS)]
+        jobs += [("B", approach_b.solve, stress_weight, 1000 * seed + i, {}) for i in range(POPULATIONS)]
     # "spawn" is what Windows does. Using it everywhere avoids surprises there.
     with one_thread_each(), ProcessPoolExecutor(len(jobs), mp_context=get_context("spawn")) as pool:
-        runs = [(name, pool.submit(_run, a, inst, model, w, seconds, s)) for name, a, w, s in jobs]
+        runs = [(name, pool.submit(_run, a, inst, model, w, seconds, s, options))
+                for name, a, w, s, options in jobs]
         return [(name, score, plan) for name, run in runs for score, plan in run.result()]
 
 
