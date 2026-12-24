@@ -11,3 +11,9 @@ Format: https://www.eeecs.qub.ac.uk/itc2007/curriculmcourse/course_curriculm_ind
 
 The competition page states no licence for the files. Cite the competition
 when you use them, and check before republishing them elsewhere.
+
+## StudentLife (not included)
+Used only by `experiments/check_studentlife.py`. Download `dataset_rds.zip`
+(230 MB, CC BY 4.0) from https://zenodo.org/records/3529253, unzip it, install
+`pyreadr` and pass the path of the `dataset_rds` folder to the script. The
+answers describe real people, so do not add them to this repository.

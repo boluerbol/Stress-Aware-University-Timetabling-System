@@ -81,7 +81,7 @@ the worst-off group, so that one group cannot be sacrificed for the others.
 
 ### Which numbers are real
 
-Nothing has been learned from student answers yet. These numbers come from
+The network has not learned any numbers from student answers. These come from
 published studies:
 
 | Number | Source |
@@ -103,6 +103,34 @@ These are our assumptions:
 
 The studies show that things occur together, not that one causes the other.
 
+### One link checked on real students
+
+StudentLife (Wang et al. 2014, Dartmouth) followed students for one term. A
+[public copy](https://zenodo.org/records/3529253) contains 80 usable pairs of
+sleep and stress questionnaires from 45 of them. It has no class times, so it
+can only test the last link, overload to stress, and only under our assumption
+that overload feels like poor sleep. `experiments/check_studentlife.py` does it.
+
+| | Published study we use | StudentLife, term start | StudentLife, term end |
+| --- | --- | --- | --- |
+| Good sleepers | 17.6 | 16.9 (33 students) | 17.2 (29) |
+| Poor sleepers | 24.4 | 21.4 (10) | 22.8 (8) |
+| Difference | 6.8 | 4.5 (95% range -1.5 to 9.8) | 5.6 (-0.9 to 11.5) |
+
+We also predicted each student's stress level without using that student's own
+answers. Lower log loss is better:
+
+| Method | Log loss |
+| --- | --- |
+| Published numbers (used in the network) | 0.877 |
+| Learned by counting from the other students, Laplace smoothing | 0.927 |
+| Ignoring sleep | 0.933 |
+| Guessing | 1.099 |
+
+The published numbers did best, so the network keeps them. The group is small
+and the ranges include zero, so this supports the numbers but does not prove
+them. How a timetable's features cause overload remains untested.
+
 ### Learning
 
 `BayesianNetwork.learn` counts answers and adds one imaginary answer to every
@@ -121,9 +149,10 @@ which shows that the code works and says nothing about real students.
 | Which solver techniques matter? | switch them off one at a time |
 | Does aiming for low stress help? | A not ranked, A ranked, A stress-aware, B |
 | Do our assumptions decide the result? | change them and score again |
+| Do the sleep and stress numbers fit other students? | StudentLife, students held out |
 
-**What this cannot show:** that the score matches what real students feel. That
-needs real answers, from a survey or a dataset with timetables and stress.
+**What this cannot show:** that a timetable's score matches what real students
+feel. That needs data with both timetables and stress.
 
 ## First results
 
@@ -166,6 +195,7 @@ treat them as a first look.
 
 ## Next
 
-1. Real stress data, if it can be found.
+1. Data with both class times and stress. The original StudentLife files have
+   both, but Dartmouth's site was down on 24 December 2026.
 2. The Streamlit app with a stress slider, then deployment.
 3. A real university timetable, longer runs, all planned instances.
