@@ -163,15 +163,15 @@ feel. That needs data with both timetables and stress.
 ## First results
 
 24 December 2026, on a 4-core cloud machine, not the laptop. Small runs, so
-treat them as a first look. The table of approaches was repeated after the
-last changes to the solver. The list of solver techniques was not yet.
+treat them as a first look. All of them were repeated after the solver learned
+to handle long lessons.
 
 **Solver techniques** (4 runs of up to 3 seconds, comp01, comp02, comp05, comp11):
 
 - Plain backtracking solved only comp11.
 - With most-constrained-first ordering alone, 15 of 16 runs succeeded.
 - With ordering and forward checking, all 16 succeeded, each problem in a
-  median of 0.07 seconds or less.
+  median of 0.2 seconds or less.
 - AC-3 on top changed nothing: exactly the same number of steps. With this
   ordering, a lecture with one option left is placed next anyway, so forward
   checking already does AC-3's work.
