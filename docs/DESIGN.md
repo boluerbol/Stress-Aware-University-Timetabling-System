@@ -30,7 +30,9 @@ Each lecture is a variable. Its domain is every (period, room) it could use.
 
 - **Backtracking** places one lecture at a time and steps back at a dead end.
 - **Most constrained first** picks the lecture with the fewest options left,
-  because it is the most likely to run out.
+  because it is the most likely to run out. Lectures that caused dead ends in
+  earlier attempts count as more constrained (added for the college timetable,
+  which could not be solved in 60 seconds without it).
 - **Forward checking** removes options that the new placement rules out.
 - **AC-3** repeats that whenever a lecture's options shrink to one period.
 - **Random restarts** give up on an unlucky attempt, and also make the
@@ -50,8 +52,12 @@ repaired where lectures clash. The child replaces the worst one if it is better.
     cost = 1,000,000 x broken rules + 500 x stress + competition penalty
 
 The weight 500 is our choice (`--stress-weight`). It makes one point of stress
-worth 5 penalty points, and the slider in the app changes it. B runs three times side by side, because one run ends
+worth 5 penalty points, and the slider in the app changes it. B runs twice side by side, because one run ends
 with nearly identical timetables.
+
+The app and the command line also run a third variant, **A stress-aware**: the
+local search of A with the same cost formula. It is the stretch goal of the
+proposal and is always labelled, so that the comparison of A and B stays clear.
 
 ## The Bayesian network
 
@@ -157,7 +163,8 @@ feel. That needs data with both timetables and stress.
 ## First results
 
 24 December 2026, on a 4-core cloud machine, not the laptop. Small runs, so
-treat them as a first look.
+treat them as a first look. The table of approaches was repeated after the
+last changes to the solver. The list of solver techniques was not yet.
 
 **Solver techniques** (4 runs of up to 3 seconds, comp01, comp02, comp05, comp11):
 
@@ -173,33 +180,35 @@ treat them as a first look.
 
 | Problem | A not ranked | A ranked | A stress-aware | B genetic |
 | --- | --- | --- | --- | --- |
-| comp01 stress | 58.7 | 57.7 | 56.5 | 57.1 |
-| comp02 stress | 55.8 | 55.8 | 54.4 | 55.2 |
-| comp03 stress | 54.5 | 54.5 | 53.1 | 54.1 |
-| comp05 stress | 54.3 | 54.3 | 54.2 | 53.3 |
-| comp11 stress | 59.9 | 59.4 | 56.7 | 58.2 |
-| comp01 penalty | 5 | 7 | 4 | 10 |
-| comp02 penalty | 180 | 180 | 122 | 201 |
-| comp03 penalty | 180 | 180 | 129 | 202 |
-| comp05 penalty | 737 | 737 | 686 | 494 |
+| comp01 stress | 58.8 | 58.1 | 56.6 | 57.3 |
+| comp02 stress | 56.0 | 56.0 | 54.7 | 55.0 |
+| comp03 stress | 54.8 | 54.7 | 53.4 | 53.5 |
+| comp05 stress | 54.3 | 54.3 | 54.2 | 53.7 |
+| comp11 stress | 59.9 | 59.4 | 56.6 | 58.5 |
+| comp01 penalty | 6 | 7 | 4 | 10 |
+| comp02 penalty | 188 | 188 | 107 | 178 |
+| comp03 penalty | 188 | 188 | 120 | 175 |
+| comp05 penalty | 688 | 688 | 652 | 480 |
 | comp11 penalty | 0 | 0 | 0 | 0 |
 
 "A not ranked" is A's timetable with the lowest penalty. "A ranked" picks from the
 same timetables by the balance of stress and penalty used in approach B.
 
-- B finds calmer timetables than A on all five problems, but with a higher
-  penalty on three of them.
-- Ranking alone changed the choice on only two problems.
+- B finds calmer timetables than A on all five problems. Its penalty is higher
+  on comp01 only.
+- Ranking alone made little difference: 0 to 0.7 points.
 - Adding the stress score to A's local search (the stretch goal) beats B on
   four of the five. It spends its time on 3 timetables and plain A on up to 50, so
   part of its lower penalty comes from that.
-- The gains against A not ranked are modest: 0.4 to 1.7 points for B, and 0.1
-  to 3.2 for stress-aware A.
-- B stayed ahead of A in all 35 checks with changed assumptions.
+- The gains against A not ranked are modest: 0.5 to 1.5 points for B, and 0.1
+  to 3.3 for stress-aware A.
+- B stayed ahead of A in 34 of 35 checks with changed assumptions. The
+  exception is comp05 when idle gaps do not matter.
 
 ## Next
 
 1. Data with both class times and stress. The original StudentLife files have
    both, but Dartmouth's site was down on 24 December 2026.
 2. Put the Streamlit app online.
-3. A real university timetable, longer runs, all planned instances.
+3. Longer runs, all planned instances. A real college timetable is done, see
+   [COLLEGE.md](COLLEGE.md).

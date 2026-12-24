@@ -5,6 +5,10 @@
     constraints  two lectures that share a teacher or students need different
                  periods; any two lectures need different (period, room) pairs
 
+Longer lessons: the period is the one where the lesson starts, and "different
+periods" means that the lessons do not overlap. When the rooms are given, sharing
+a room is one more clash, and only the period is left to choose.
+
 Room size and teacher absence concern one lecture only, so they are applied
 once, when the domains are built.
 
@@ -44,7 +48,8 @@ class LimitReached(Exception):
 class CSP:
     def __init__(self, inst: Instance, settings: Settings = Settings()):
         self.inst, self.settings = inst, settings
-        self.rooms = len(inst.rooms)
+        self.trouble: list[int] = []  # per lecture: 1 + how often it ran out of options
+        self.rooms = 1 if inst.rooms_fixed else len(inst.rooms)
         self.course_of = [c for c, k in enumerate(inst.courses) for _ in range(k.lectures)]
         n = len(self.course_of)
         # Two lectures of one course also need different periods.
@@ -56,15 +61,36 @@ class CSP:
                 and (
                     self.course_of[i] == self.course_of[j]
                     or inst.clash[self.course_of[i], self.course_of[j]]
+                    or inst.apart[self.course_of[i], self.course_of[j]]
                 )
             ]
             for i in range(n)
         ]
         every_room = (1 << self.rooms) - 1
         self.period_bits = [every_room << (p * self.rooms) for p in range(inst.periods)]
+        day = (1 << (self.rooms * inst.slots)) - 1
+        self.day_bits = [day << (p // inst.slots * inst.slots * self.rooms) for p in range(inst.periods)]
+        self.apart = [
+            {j for j in self.clashing[i] if inst.apart[self.course_of[i], self.course_of[j]]}
+            for i in range(n)
+        ]
+        # overlap[a][b][p]: where a lesson of length b cannot start if one of
+        # length a starts in period p.
+        longest = int(inst.lengths.max())
+        self.length_of = [int(inst.lengths[c]) for c in self.course_of]
+        self.overlap = [
+            [
+                [
+                    sum(self.period_bits[max(0, p - b + 1) : p + a])
+                    for p in range(inst.periods)
+                ]
+                for b in range(longest + 1)
+            ]
+            for a in range(longest + 1)
+        ]
 
         # Rooms are numbered from largest to smallest.
-        fits = inst.capacities[None, :] >= inst.seats_needed[:, None]
+        fits = inst.capacities[None, : self.rooms] >= inst.seats_needed[:, None]
         self.start = []
         for c in self.course_of:
             room_bits = sum(1 << r for r in range(self.rooms) if fits[c, r])
@@ -76,13 +102,18 @@ class CSP:
                 )
             )
 
+    def ruled_out(self, i: int, period: int, j: int) -> int:
+        """The options that lecture j loses when a clashing lecture i starts in `period`."""
+        if j in self.apart[i]:
+            return self.day_bits[period]
+        return self.overlap[self.length_of[i]][self.length_of[j]][period]
+
     # -- making domains smaller ----------------------------------------------
 
     def only_period(self, domain: int) -> int | None:
-        """The bits of the period if every option left is in the same one."""
-        first = (domain & -domain).bit_length() - 1
-        bits = self.period_bits[first // self.rooms]
-        return bits if domain & ~bits == 0 else None
+        """The period if every option left is in the same one."""
+        period = ((domain & -domain).bit_length() - 1) // self.rooms
+        return period if domain & ~self.period_bits[period] == 0 else None
 
     def ac3(self, domains: list[int], queue: deque) -> bool:
         """Arc consistency. Returns False if some lecture has no option left.
@@ -99,14 +130,16 @@ class CSP:
             changes = []
             period = self.only_period(domains[j])
             if period is not None:
-                changes.append((self.clashing[j], period))
-            if domains[j] & (domains[j] - 1) == 0:
-                changes.append((range(len(domains)), domains[j]))
-            for lectures, forbidden in changes:
+                changes.append((self.clashing[j], period, 0))
+            if not self.inst.rooms_fixed and domains[j] & (domains[j] - 1) == 0:
+                changes.append((range(len(domains)), None, domains[j]))
+            for lectures, period, option in changes:
                 for i in lectures:
+                    forbidden = option if period is None else self.ruled_out(j, period, i)
                     if i != j and domains[i] & forbidden:
                         domains[i] &= ~forbidden
                         if not domains[i]:
+                            self.trouble[i] += 1
                             return False
                         queue.append(i)
         return True
@@ -116,10 +149,12 @@ class CSP:
         period = self.only_period(domains[i])
         for j in self.clashing[i]:
             if j in open_:
-                domains[j] &= ~period
+                domains[j] &= ~self.ruled_out(i, period, j)
         for j in open_:
-            domains[j] &= ~domains[i]
+            if not self.inst.rooms_fixed:
+                domains[j] &= ~domains[i]
             if not domains[j]:
+                self.trouble[j] += 1
                 return False
         return True
 
@@ -140,14 +175,15 @@ class CSP:
     def consistent(self, domains, i, done) -> bool:
         """Plain check against lectures already placed (used without look-ahead)."""
         period = self.only_period(domains[i])
-        if any(j in done and domains[j] & period for j in self.clashing[i]):
+        if any(j in done and domains[j] & self.ruled_out(i, period, j) for j in self.clashing[i]):
             return False
-        return all(domains[j] != domains[i] for j in done)
+        return self.inst.rooms_fixed or all(domains[j] != domains[i] for j in done)
 
     def search(self, rng: random.Random, stats: Stats, node_limit: int, deadline: float):
         """One attempt. Returns the chosen option of every lecture, or None."""
         s = self.settings
         domains = list(self.start)
+        self.trouble = self.trouble or [1] * len(domains)
         if s.arc_consistency and not self.ac3(domains, deque(range(len(domains)))):
             return None
         tie = [rng.random() for _ in domains]
@@ -158,7 +194,8 @@ class CSP:
             if not open_:
                 return domains
             if s.most_constrained_first:
-                i = min(open_, key=lambda j: (domains[j].bit_count(), -len(self.clashing[j]), tie[j]))
+                # Few options left, or often the cause of a dead end in earlier attempts.
+                i = min(open_, key=lambda j: (domains[j].bit_count() / self.trouble[j], -len(self.clashing[j]), tie[j]))
             else:
                 i = min(open_)
             rest = open_ - {i}
@@ -190,6 +227,7 @@ class CSP:
         stats = stats if stats is not None else Stats()
         deadline = time.perf_counter() + seconds
         limit = 3 * len(self.course_of)
+        self.trouble = []
         while time.perf_counter() < deadline:
             try:
                 found = self.search(rng, stats, limit, deadline)

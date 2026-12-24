@@ -33,7 +33,7 @@ def main() -> int:
         print(f"Error: {error}", file=sys.stderr)
         return 1
 
-    model = WeekModel(build_network(), inst.slots)
+    model = WeekModel(build_network(), inst.slots, inst.periods_per_lecture)
     print(f"{inst.name}: {len(inst.courses)} courses, searching for {args.seconds:g} s")
     candidates = generate(
         inst, model, args.seconds, args.seed, args.approach, args.stress_weight

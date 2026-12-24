@@ -9,7 +9,8 @@ person makes the final choice.
 - **Approach B:** a genetic algorithm that starts from A's timetables and aims
   for low stress.
 
-[docs/DESIGN.md](docs/DESIGN.md) explains how it works, what is assumed, and the
+[docs/COLLEGE.md](docs/COLLEGE.md) compares our timetables with the one a real
+college uses. [docs/DESIGN.md](docs/DESIGN.md) explains how it works, what is assumed, and the
 first results. [docs/AI_USE.md](docs/AI_USE.md) says how AI was used.
 
 ## Run it

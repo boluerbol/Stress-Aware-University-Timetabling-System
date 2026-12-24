@@ -42,9 +42,12 @@ def improve(scorer: Scorer, plan: np.ndarray, rng, seconds: float) -> tuple[np.n
         new_score = scorer.score(new)
         if new_score.violations > score.violations:
             # The place is taken: try giving the lectures in the way our old one.
-            in_the_way = np.flatnonzero(new[:, target] & scorer.inst.clash[c])
-            new[in_the_way, target] = False
-            if new[in_the_way, old].any():
+            inst = scorer.inst
+            starts = np.arange(inst.periods)
+            overlap = (starts < target + inst.lengths[c]) & (starts + inst.lengths[:, None] > target)
+            in_the_way, places = np.nonzero(new & overlap & inst.clash[c][:, None])
+            new[in_the_way, places] = False
+            if new[in_the_way, old].any() or len(set(in_the_way)) < len(in_the_way):
                 continue
             new[in_the_way, old] = True
             new_score = scorer.score(new)
