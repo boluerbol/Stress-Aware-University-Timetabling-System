@@ -7,7 +7,7 @@ py -3 -m venv .venv 2>nul || python -m venv .venv 2>nul
 if not exist .venv\Scripts\python.exe goto nopython
 :install
 .venv\Scripts\python.exe -m pip install -q --disable-pip-version-check -r requirements.txt || goto failed
-.venv\Scripts\python.exe -m streamlit run app.py
+.venv\Scripts\python.exe -m streamlit run app.py --server.address localhost
 goto end
 :nopython
 echo Python was not found. Install Python 3.10 or newer from python.org, then try again.
