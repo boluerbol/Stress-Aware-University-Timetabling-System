@@ -2,6 +2,7 @@
 
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
+from multiprocessing import get_context
 
 import numpy as np
 
@@ -11,8 +12,7 @@ from .scoring import Score, Scorer
 from .stress import WeekModel, reasons
 from .timetable import Timetable, assign_rooms, find_clashes, itc_penalties
 
-STRESS_WEIGHT = 500.0  # default weight of stress against the ITC penalty in B
-PENALTY_MARGIN = 20.0  # how much worse than the best ITC penalty an option may be
+STRESS_WEIGHT = 500.0  # default: 1 point of stress (of 100) is worth 5 penalty points
 MIN_DIFFERENCE = 0.15  # share of lectures that must differ between two options
 POPULATIONS = 3  # separate runs of B, because one run converges to one timetable
 
@@ -42,22 +42,21 @@ def generate(inst: Instance, model: WeekModel, seconds: float, seed: int = 0,
     jobs = [("A", approach_a.solve, 0.0, seed)] if "A" in approaches else []
     if "B" in approaches:
         jobs += [("B", approach_b.solve, stress_weight, 1000 * seed + i) for i in range(POPULATIONS)]
-    with ProcessPoolExecutor(max_workers=len(jobs)) as pool:
+    # "spawn" is what Windows does. Using it everywhere avoids surprises there.
+    with ProcessPoolExecutor(len(jobs), mp_context=get_context("spawn")) as pool:
         runs = [(name, pool.submit(_run, a, inst, model, w, seconds, s)) for name, a, w, s in jobs]
         return [(name, score, plan) for name, run in runs for score, plan in run.result()]
 
 
-def top_options(inst: Instance, model: WeekModel, candidates, count: int = 3) -> list[Option]:
-    """Lowest stress first, without near-copies.
+def top_options(inst: Instance, model: WeekModel, candidates, count: int = 3,
+                stress_weight: float = STRESS_WEIGHT) -> list[Option]:
+    """The best clash-free timetables without near-copies, calmest first.
 
-    An option may not buy low stress with a much worse ITC penalty, unless there
-    are too few others.
+    Best means the lowest stress_weight x stress + ITC penalty, the same balance
+    that approach B aims for.
     """
-    if not candidates:
-        return []
-    limit = min(score.penalty for _, score, _ in candidates) + PENALTY_MARGIN
-    ordered = sorted(candidates, key=lambda c: (c[1].penalty > limit, c[1].stress, c[1].penalty))
-    scorer = Scorer(inst, model, 0.0)
+    scorer = Scorer(inst, model, stress_weight)
+    ordered = sorted(candidates, key=lambda c: scorer.cost(c[1]))
     chosen: list[Option] = []
     for name, score, plan in ordered:
         if any(difference(plan, o.plan) < MIN_DIFFERENCE for o in chosen):

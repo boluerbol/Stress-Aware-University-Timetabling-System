@@ -39,7 +39,7 @@ Each lecture is a variable. Its domain is every (period, room) it could use.
 Local search then lowers the competition's own penalty by moving one lecture at
 a time. It uses simulated annealing: it sometimes accepts a worse timetable, less
 and less often, so that it does not get stuck. Stress plays no part until the
-final ranking. Up to 50 timetables are ranked.
+final ranking. Up to 50 timetables are ranked, by the cost formula below.
 
 ## Approach B: genetic algorithm
 
@@ -50,7 +50,7 @@ repaired where lectures clash. The child replaces the worst one if it is better.
     cost = 1,000,000 x broken rules + 500 x stress + competition penalty
 
 The weight 500 is our choice (`--stress-weight`). It makes one point of stress
-worth 5 penalty points. B runs three times side by side, because one run ends
+worth 5 penalty points, and the slider in the app changes it. B runs three times side by side, because one run ends
 with nearly identical timetables.
 
 ## The Bayesian network
@@ -173,29 +173,33 @@ treat them as a first look.
 
 | Problem | A not ranked | A ranked | A stress-aware | B genetic |
 | --- | --- | --- | --- | --- |
-| comp01 stress | 58.6 | 58.0 | 56.6 | 57.2 |
-| comp02 stress | 55.7 | 55.5 | 54.3 | 55.1 |
-| comp03 stress | 54.9 | 54.2 | 53.3 | 54.0 |
-| comp05 stress | 54.1 | 54.1 | 54.0 | 53.7 |
-| comp11 stress | 59.9 | 59.0 | 57.0 | 58.1 |
-| comp01 penalty | 6 | 10 | 4 | 6 |
-| comp02 penalty | 188 | 198 | 120 | 167 |
-| comp03 penalty | 179 | 180 | 132 | 194 |
-| comp05 penalty | 775 | 775 | 689 | 524 |
-| comp11 penalty | 0 | 2 | 0 | 0 |
+| comp01 stress | 58.7 | 57.7 | 56.5 | 57.1 |
+| comp02 stress | 55.8 | 55.8 | 54.4 | 55.2 |
+| comp03 stress | 54.5 | 54.5 | 53.1 | 54.1 |
+| comp05 stress | 54.3 | 54.3 | 54.2 | 53.3 |
+| comp11 stress | 59.9 | 59.4 | 56.7 | 58.2 |
+| comp01 penalty | 5 | 7 | 4 | 10 |
+| comp02 penalty | 180 | 180 | 122 | 201 |
+| comp03 penalty | 180 | 180 | 129 | 202 |
+| comp05 penalty | 737 | 737 | 686 | 494 |
+| comp11 penalty | 0 | 0 | 0 | 0 |
 
-- B finds calmer timetables than A on all five problems.
+"A not ranked" is A's timetable with the lowest penalty. "A ranked" picks from the
+same timetables by the balance of stress and penalty used in approach B.
+
+- B finds calmer timetables than A on all five problems, but with a higher
+  penalty on three of them.
+- Ranking alone changed the choice on only two problems.
 - Adding the stress score to A's local search (the stretch goal) beats B on
   four of the five. It spends its time on 3 timetables and plain A on up to 50, so
   part of its lower penalty comes from that.
-- Both effects are modest, 0.4 to 2.9 points against A not ranked, except comp05
-  where stress-aware A gains only 0.1.
-- B stayed ahead of A in 34 of 35 checks with changed assumptions. The
-  exception is comp05 when idle gaps do not matter.
+- The gains against A not ranked are modest: 0.4 to 1.7 points for B, and 0.1
+  to 3.2 for stress-aware A.
+- B stayed ahead of A in all 35 checks with changed assumptions.
 
 ## Next
 
 1. Data with both class times and stress. The original StudentLife files have
    both, but Dartmouth's site was down on 24 December 2026.
-2. The Streamlit app with a stress slider, then deployment.
+2. Put the Streamlit app online.
 3. A real university timetable, longer runs, all planned instances.

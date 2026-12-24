@@ -16,7 +16,7 @@ import numpy as np
 
 from timetabler import approach_a, approach_b
 from timetabler.instance import load_ctt
-from timetabler.ranking import PENALTY_MARGIN, STRESS_WEIGHT
+from timetabler.ranking import STRESS_WEIGHT
 from timetabler.scoring import Scorer
 from timetabler.stress import WeekModel, build_network, variations
 
@@ -45,8 +45,8 @@ def run(job):
         if name == FIRST:
             score, plan = min(found, key=lambda f: f[0].penalty)
         else:
-            limit = min(s.penalty for s, _ in found) + PENALTY_MARGIN
-            score, plan = min((f for f in found if f[0].penalty <= limit), key=lambda f: f[0].stress)
+            balance = Scorer(inst, model, STRESS_WEIGHT)
+            score, plan = min(found, key=lambda f: balance.cost(f[0]))
         row |= {"stress": 100 * score.stress, "average": 100 * score.mean_stress,
                 "worst": 100 * score.worst_stress, "penalty": score.penalty}
         for label, params in variations().items():

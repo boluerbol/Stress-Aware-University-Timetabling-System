@@ -21,7 +21,7 @@ def main() -> int:
         "--stress-weight",
         type=float,
         default=STRESS_WEIGHT,
-        help="how much approach B values low stress against the ITC penalty (default 500)",
+        help="how much low stress counts against the ITC penalty (default 500)",
     )
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--output", type=Path, default=Path("output"))
@@ -38,7 +38,7 @@ def main() -> int:
     candidates = generate(
         inst, model, args.seconds, args.seed, args.approach, args.stress_weight
     )
-    options = top_options(inst, model, candidates)
+    options = top_options(inst, model, candidates, stress_weight=args.stress_weight)
     if not options:
         print("No clash-free timetable found. Try a larger --seconds.", file=sys.stderr)
         return 2

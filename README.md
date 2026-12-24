@@ -14,19 +14,25 @@ first results. [docs/AI_USE.md](docs/AI_USE.md) says how AI was used.
 
 ## Run it
 
-You need Python 3.10 or newer. In a terminal, inside this folder:
+You need Python 3.10 or newer from [python.org](https://www.python.org/downloads/).
+
+**On Windows:** double-click `run_app.bat`. The first start installs what the app
+needs into a `.venv` folder here, which takes a few minutes. The app then opens
+in your browser. Close the black window to stop it.
+
+**In a terminal**, inside this folder:
 
 ```
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
-python -m timetabler data/itc2007/comp01.ctt --seconds 60
+python -m streamlit run app.py
 ```
 
 On Linux or macOS the second line is `source .venv/bin/activate`.
 
-The last line prints the path of an HTML page. Open it in a browser, compare the
-three options and press "Choose this timetable" to save one as a CSV file.
+Without the app, `python -m timetabler data/itc2007/comp01.ctt --seconds 60` writes
+the three options to an HTML page and prints where it is.
 
 ## Test it
 
@@ -40,6 +46,7 @@ python -m experiments.compare comp01 comp02 --seconds 20 --seeds 2
 
 | File | What it does |
 | --- | --- |
+| `app.py` | the web app |
 | `timetabler/instance.py` | reads a problem file |
 | `timetabler/csp.py` | constraint solver |
 | `timetabler/approach_a.py` | restarts and local search |
