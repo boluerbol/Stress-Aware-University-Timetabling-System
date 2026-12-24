@@ -3,34 +3,28 @@
 import json
 from pathlib import Path
 
-import numpy as np
-
 from .ranking import Option
-from .stress import DayClock
 
 DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
 
-def clock_time(clock: DayClock, slot: int) -> str:
-    minutes = round((clock.first_start + slot * clock.slot_hours) * 60)
-    return f"{minutes // 60:02d}:{minutes % 60:02d}"
-
-
-def as_data(options: list[Option], table: np.ndarray, clock: DayClock) -> dict:
+def as_data(options: list[Option]) -> dict:
     inst = options[0].timetable.instance
     return {
         "name": inst.name,
         "days": [DAY_NAMES[d] if d < 7 else f"Day {d + 1}" for d in range(inst.days)],
-        "times": [clock_time(clock, s) for s in range(inst.slots)],
+        "slots": inst.slots,
         "curricula": inst.curricula,
+        "seatsShort": inst.seats_short,
         "options": [
             {
-                "solver": o.timetable.solver,
-                "stress": round(o.stress * 100, 1),
-                "unseated": o.penalties["room_capacity"],
-                "early": int((o.patterns & 1).sum()) if clock.first_start < 9 else 0,
-                "free": int((o.patterns == 0).sum()),
-                "dayStress": np.round(table[o.patterns] * 100).astype(int).tolist(),
+                "approach": o.timetable.approach,
+                "stress": round(o.score.stress * 100, 1),
+                "mean": round(o.score.mean_stress * 100, 1),
+                "worst": round(o.score.worst_stress * 100, 1),
+                "penalty": sum(o.penalties.values()),
+                "groupStress": [round(100 * v, 1) for v in o.group_stress.tolist()],
+                "reasons": o.group_reasons,
                 "lectures": [[p.course, p.day, p.slot, p.room] for p in o.timetable.placements],
             }
             for o in options
@@ -38,9 +32,9 @@ def as_data(options: list[Option], table: np.ndarray, clock: DayClock) -> dict:
     }
 
 
-def write_report(path: Path, options: list[Option], table: np.ndarray, clock: DayClock) -> None:
+def write_report(path: Path, options: list[Option]) -> None:
     # "<" is escaped so that no course name can close the script element.
-    data = json.dumps(as_data(options, table, clock)).replace("<", "\\u003c")
+    data = json.dumps(as_data(options)).replace("<", "\\u003c")
     path.write_text(PAGE.replace("__DATA__", data), encoding="utf-8")
 
 
@@ -78,6 +72,7 @@ td small { display: block; }
   <label>Student group <select id="group"></select></label>
   <button id="save">Choose this timetable</button>
 </div>
+<p id="why"></p>
 <div class="scroll"><table id="grid"></table></div>
 <script id="data" type="application/json">__DATA__</script>
 <script>
@@ -93,15 +88,16 @@ const select = document.getElementById("group");
 let current = 0;
 
 document.getElementById("intro").textContent =
-  `${data.name}: every option is free of clashes. Stress runs from 0 to 100 and is a prediction, best used to compare options.`;
+  `${data.name}: every option is free of clashes. The workload stress score runs from 0 to 100. It is advice from a rough model, not a measurement, so use it to compare options.` +
+  (data.seatsShort ? ` The rooms of this problem cannot seat everyone, so a room may be up to ${data.seatsShort} seat(s) too small.` : "");
 groups.forEach(g => select.append(el("option", g)));
 
 data.options.forEach((o, i) => {
   const b = el("button", undefined, "option");
   b.append(el("span", `Option ${i + 1}`), el("strong", `${o.stress} stress`),
-    el("span", `${o.early} early starts, ${o.free} free days across all groups`),
-    el("span", o.unseated ? `${o.unseated} seats short in total` : "Every student has a seat"),
-    el("span", `Found by the ${o.solver} approach`));
+    el("span", `Average group ${o.mean}, worst-off ${o.worst}`),
+    el("span", `Competition penalty ${o.penalty}`),
+    el("span", o.approach === "A" ? "Approach A, constraint search" : "Approach B, genetic algorithm"));
   b.addEventListener("click", () => { current = i; draw(); });
   document.getElementById("options").append(b);
 });
@@ -109,16 +105,18 @@ data.options.forEach((o, i) => {
 function draw() {
   document.querySelectorAll(".option").forEach((b, i) => b.setAttribute("aria-pressed", i === current));
   const o = data.options[current], courses = data.curricula[select.value];
-  const stress = o.dayStress[groups.indexOf(select.value)];
+  const g = groups.indexOf(select.value);
+  document.getElementById("why").textContent = `Group ${select.value} scores ${o.groupStress[g]}. ` +
+    (o.reasons[g].length ? `What raises it: ${o.reasons[g].join(", ")}.` : "Nothing in this week raises it.");
   const grid = document.getElementById("grid");
   grid.replaceChildren();
   const head = el("tr");
-  head.append(el("th", "Start"));
-  data.days.forEach((d, i) => head.append(el("th", `${d} (stress ${stress[i]})`)));
+  head.append(el("th", "Slot"));
+  data.days.forEach(d => head.append(el("th", d)));
   grid.append(head);
-  data.times.forEach((time, slot) => {
+  for (let slot = 0; slot < data.slots; slot++) {
     const row = el("tr");
-    row.append(el("th", time));
+    row.append(el("th", slot + 1));
     data.days.forEach((_, day) => {
       const hit = o.lectures.find(l => l[1] === day && l[2] === slot && courses.includes(l[0]));
       const cell = el("td", hit ? hit[0] : "", hit ? "busy" : "");
@@ -126,13 +124,13 @@ function draw() {
       row.append(cell);
     });
     grid.append(row);
-  });
+  }
 }
 select.addEventListener("change", draw);
 document.getElementById("save").addEventListener("click", () => {
   const quote = v => `"${String(v).replaceAll('"', '""')}"`;
-  const rows = [["course", "day", "start", "room"]].concat(
-    data.options[current].lectures.map(l => [l[0], data.days[l[1]], data.times[l[2]], l[3]]));
+  const rows = [["course", "day", "slot", "room"]].concat(
+    data.options[current].lectures.map(l => [l[0], data.days[l[1]], l[2] + 1, l[3]]));
   const link = el("a");
   link.href = URL.createObjectURL(new Blob([rows.map(r => r.map(quote).join(",")).join("\\r\\n")], { type: "text/csv" }));
   link.download = `chosen-timetable-option-${current + 1}.csv`;

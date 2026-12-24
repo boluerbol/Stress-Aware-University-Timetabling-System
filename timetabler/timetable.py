@@ -24,7 +24,7 @@ class Placement:
 class Timetable:
     instance: Instance
     placements: list[Placement]
-    solver: str = ""
+    approach: str = ""
 
 
 def assign_rooms(inst: Instance, plan: np.ndarray) -> list[Placement]:
@@ -45,7 +45,7 @@ def assign_rooms(inst: Instance, plan: np.ndarray) -> list[Placement]:
             if fitting:
                 room = max(fitting, key=lambda r: (usual[c][r.id], -r.capacity))
             else:
-                room = free[-1]
+                room = free[-1]  # the checker reports it if this is not allowed
             free.remove(room)
             usual[c][room.id] += 1
             day, slot = divmod(period, inst.slots)
