@@ -2,6 +2,7 @@
 
 import csv
 import io
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -23,6 +24,15 @@ APPROACHES = {
 }
 
 
+def cell_text(course: str, room: str) -> str:
+    """Names such as TechnicalEnglish_1 are split so that they fit a narrow column."""
+    text = re.sub(r"(?<=[a-z])(?=[A-Z])|_", " ", course)
+    rooms = room.split(" + ")
+    if len(rooms) > 2:
+        return f"{text}, {len(rooms)} rooms"
+    return f"{text}, room {room}" if room else text
+
+
 def week_grid(option: Option, group: str) -> pd.DataFrame:
     """One group's week: a row per slot, a column per day."""
     inst = option.timetable.instance
@@ -34,7 +44,7 @@ def week_grid(option: Option, group: str) -> pd.DataFrame:
     )
     for p in option.timetable.placements:
         for slot in range(p.slot, p.slot + length.get(p.course, 0)):
-            grid.iloc[slot, p.day] = f"{p.course}, room {p.room}" if p.room else p.course
+            grid.iloc[slot, p.day] = cell_text(p.course, p.room)
     return grid
 
 
@@ -53,6 +63,8 @@ def show_week(option: Option, group: str) -> None:
     st.markdown(f"**Workload score of group {group}: {100 * option.group_stress[index]:.1f}**")
     reasons = option.group_reasons[index]
     st.write(f"Raised by {', '.join(reasons)}." if reasons else "Nothing in this week raises it.")
+    if (periods := option.timetable.instance.periods_per_lecture) > 1:
+        st.caption(f"These counts are in lectures of {periods} slots.")
     st.table(week_grid(option, group))
 
 
