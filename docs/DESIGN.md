@@ -30,7 +30,9 @@ Each lecture is a variable. Its domain is every (period, room) it could use.
 
 - **Backtracking** places one lecture at a time and steps back at a dead end.
 - **Most constrained first** picks the lecture with the fewest options left,
-  because it is the most likely to run out.
+  because it is the most likely to run out. Lectures that caused dead ends in
+  earlier attempts count as more constrained (added for the college timetable,
+  which could not be solved in 60 seconds without it).
 - **Forward checking** removes options that the new placement rules out.
 - **AC-3** repeats that whenever a lecture's options shrink to one period.
 - **Random restarts** give up on an unlucky attempt, and also make the
@@ -157,7 +159,8 @@ feel. That needs data with both timetables and stress.
 ## First results
 
 24 December 2026, on a 4-core cloud machine, not the laptop. Small runs, so
-treat them as a first look.
+treat them as a first look. They were made before two later changes to the
+solver (see `docs/COLLEGE.md` and the Git history) and should be repeated.
 
 **Solver techniques** (4 runs of up to 3 seconds, comp01, comp02, comp05, comp11):
 
@@ -202,4 +205,5 @@ same timetables by the balance of stress and penalty used in approach B.
 1. Data with both class times and stress. The original StudentLife files have
    both, but Dartmouth's site was down on 24 December 2026.
 2. Put the Streamlit app online.
-3. A real university timetable, longer runs, all planned instances.
+3. Longer runs, all planned instances. A real college timetable is done, see
+   [COLLEGE.md](COLLEGE.md).
