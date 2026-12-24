@@ -1,57 +1,35 @@
-"""The stress model: from the shape of a student's day to predicted stress.
+"""The stress model: from the features of a student's week to predicted stress.
 
-    FirstClass ------------> Sleep ----\\
-                                        >---> Stress
-    ClassHours, IdleHours -> Workload -/
+    LongestDay ----\\
+    IdleGaps -------\\
+    EdgeLectures -----> Overload (hidden) --> Stress (low, moderate, high)
+    CampusDays -----/
+    HardPairs -----/
 
 Each number below is marked SOURCED (published study) or ASSUMED (our
-judgement). docs/DESIGN.md explains them, and `learn_from_survey` replaces
-them gradually when real answers are available.
+judgement). docs/DESIGN.md explains them. `learn` in bayes.py replaces them
+when real answers are available.
 """
 
-import csv
 from dataclasses import dataclass, replace
+from itertools import product
 from math import erf, sqrt
 
 import numpy as np
 
 from .bayes import BayesianNetwork, Node
+from .instance import Instance
 
-FIRST_CLASS = ["none", "08", "09", "10", "11", "12+"]
-CLASS_HOURS = ["0", "1-2", "3-4", "5-6", "7+"]
-IDLE_HOURS = ["0", "1-2", "3+"]
-SLEEP = ["short", "enough"]
-WORKLOAD = ["light", "medium", "heavy"]
+# Feature -> (label of each state, smallest value of each state)
+FEATURES = {
+    "LongestDay": (["up to 3", "4", "5 or more"], [0, 4, 5]),
+    "IdleGaps": (["none", "1-2", "3 or more"], [0, 1, 3]),
+    "EdgeLectures": (["up to 2", "3-5", "6 or more"], [0, 3, 6]),
+    "CampusDays": (["up to 3", "4", "5 or more"], [0, 4, 5]),
+    "HardPairs": (["none", "1-2", "3 or more"], [0, 1, 3]),
+}
+OVERLOAD = ["no", "yes"]
 STRESS = ["low", "moderate", "high"]
-
-
-@dataclass(frozen=True)
-class Assumptions:
-    # SOURCED: hours of sleep lost compared with a day without classes, by hour
-    # of the first class. Yeo et al. 2023, Nature Human Behaviour, 181 students.
-    sleep_loss: tuple = (0.0, 1.16, 0.78, 0.65, 0.40, 0.23)
-    # SOURCED: sleep of 940 students outside exam time (mean, spread).
-    # https://pmc.ncbi.nlm.nih.gov/articles/PMC10487416/
-    sleep_mean: float = 7.4
-    sleep_sd: float = 1.3
-    # ASSUMED: a night below this many hours behaves like "poor sleep" below.
-    short_sleep: float = 6.0
-    # SOURCED: Perceived Stress Scale (0-40) of poor and good sleepers, mean and
-    # spread, 1,684 students. https://pmc.ncbi.nlm.nih.gov/articles/PMC9915447
-    stress_poor_sleep: tuple = (24.38, 6.23)
-    stress_good_sleep: tuple = (17.57, 6.72)
-    # ASSUMED: points a light or heavy day takes off or adds on that scale.
-    workload_shift: float = 3.0
-    # ASSUMED: P(light, medium, heavy) for each number of class hours.
-    workload: tuple = (
-        (0.95, 0.05, 0.00),
-        (0.75, 0.20, 0.05),
-        (0.35, 0.50, 0.15),
-        (0.10, 0.45, 0.45),
-        (0.02, 0.23, 0.75),
-    )
-    # ASSUMED: share of students pushed one workload level up by idle hours.
-    idle_push: tuple = (0.0, 0.10, 0.25)
 
 
 def _below(x: float, mean: float, sd: float) -> float:
@@ -59,85 +37,74 @@ def _below(x: float, mean: float, sd: float) -> float:
     return 0.5 * (1 + erf((x - mean) / (sd * sqrt(2))))
 
 
-def build_network(a: Assumptions = Assumptions()) -> BayesianNetwork:
-    def uniform(states):
-        # These three are always known from the timetable, so the prior is unused.
-        return np.full(len(states), 1 / len(states))
-
-    sleep = []
-    for loss in a.sleep_loss:
-        p = _below(a.short_sleep, a.sleep_mean - loss, a.sleep_sd)
-        sleep.append([p, 1 - p])
-
-    workload = []
-    for light, medium, heavy in a.workload:
-        workload.append(
-            [
-                [light * (1 - k), medium * (1 - k) + light * k, heavy + medium * k]
-                for k in a.idle_push
-            ]
-        )
-
-    # Usual bands of the scale: 0-13 low, 14-26 moderate, 27-40 high.
-    stress = []
-    for mean, sd in (a.stress_poor_sleep, a.stress_good_sleep):
-        rows = []
-        for shift in (-a.workload_shift, 0.0, a.workload_shift):
-            low, not_high = _below(13.5, mean + shift, sd), _below(26.5, mean + shift, sd)
-            rows.append([low, not_high - low, 1 - not_high])
-        stress.append(rows)
-
-    return BayesianNetwork(
-        [
-            Node("FirstClass", FIRST_CLASS, [], uniform(FIRST_CLASS)),
-            Node("ClassHours", CLASS_HOURS, [], uniform(CLASS_HOURS)),
-            Node("IdleHours", IDLE_HOURS, [], uniform(IDLE_HOURS)),
-            Node("Sleep", SLEEP, ["FirstClass"], np.array(sleep)),
-            Node("Workload", WORKLOAD, ["ClassHours", "IdleHours"], np.array(workload)),
-            Node("Stress", STRESS, ["Sleep", "Workload"], np.array(stress)),
-        ]
-    )
+# SOURCED: sleep of 940 students outside exam time, mean 7.4 h, spread 1.3 h
+# (PMC10487416), and 1.16 h less before an 08:00 class (Yeo et al. 2023,
+# PMC10129866). ASSUMED: a night under 6 hours is a short night.
+SHORT_NIGHT_NORMALLY = _below(6.0, 7.4, 1.3)  # 14%
+SHORT_NIGHT_BEFORE_8AM = _below(6.0, 7.4 - 1.16, 1.3)  # 43%
 
 
 @dataclass(frozen=True)
-class DayClock:
-    """Clock times of the slots. ITC-2007 files do not say when a slot starts."""
+class Parameters:
+    # Chance of overload in a week with no bad feature at all.
+    # SOURCED under the ASSUMPTION that overload is as common as short nights.
+    leak: float = SHORT_NIGHT_NORMALLY
+    # Extra chance of overload caused by the middle and worst state of each
+    # feature. EdgeLectures, worst state, is SOURCED: it is the extra share of
+    # short nights before 08:00 classes. All the others are ASSUMED.
+    longest_day: tuple = (0.15, 0.35)
+    idle_gaps: tuple = (0.10, 0.30)
+    edge_lectures: tuple = (
+        0.5 * (SHORT_NIGHT_BEFORE_8AM - SHORT_NIGHT_NORMALLY) / (1 - SHORT_NIGHT_NORMALLY),
+        (SHORT_NIGHT_BEFORE_8AM - SHORT_NIGHT_NORMALLY) / (1 - SHORT_NIGHT_NORMALLY),
+    )
+    campus_days: tuple = (0.05, 0.10)
+    hard_pairs: tuple = (0.10, 0.25)
+    # SOURCED: Perceived Stress Scale (0-40) of good and poor sleepers, mean and
+    # spread, 1,684 students (PMC9915447). ASSUMED: an overloaded week feels
+    # like the week of a poor sleeper.
+    scale_normal: tuple = (17.57, 6.72)
+    scale_overload: tuple = (24.38, 6.23)
 
-    first_start: float = 8.0
-    slot_hours: float = 1.0
+    def causes(self) -> list[tuple]:
+        """Extra chance of overload per feature, in the order of FEATURES."""
+        return [
+            (0.0, *values)
+            for values in (
+                self.longest_day,
+                self.idle_gaps,
+                self.edge_lectures,
+                self.campus_days,
+                self.hard_pairs,
+            )
+        ]
 
 
-def default_clock(slots: int) -> DayClock:
-    """ASSUMED: the day starts at 08:00, with 2-hour slots if there are few."""
-    return DayClock(slot_hours=2.0 if slots <= 6 else 1.0)
+def build_network(params: Parameters = Parameters()) -> BayesianNetwork:
+    """Overload uses the "noisy-OR" rule: each bad feature is a separate chance
+    of overload, and the student stays fine only if every one of them fails.
+    It needs 11 numbers instead of one for each of the 243 combinations.
+    """
+    causes = params.causes()
+    overload = np.empty((3,) * len(causes) + (2,))
+    for states in product(range(3), repeat=len(causes)):
+        fine = 1 - params.leak
+        for cause, state in zip(causes, states):
+            fine *= 1 - cause[state]
+        overload[states] = fine, 1 - fine
 
+    # Usual bands of the scale: 0-13 low, 14-26 moderate, 27-40 high.
+    stress = []
+    for mean, sd in (params.scale_normal, params.scale_overload):
+        low, not_high = _below(13.5, mean, sd), _below(26.5, mean, sd)
+        stress.append([low, not_high - low, 1 - not_high])
 
-def class_hours_state(hours: float) -> str:
-    if hours <= 0:
-        return "0"
-    return CLASS_HOURS[1 + sum(hours > limit for limit in (2, 4, 6))]
-
-
-def idle_hours_state(hours: float) -> str:
-    return "0" if hours < 1 else "1-2" if hours < 3 else "3+"
-
-
-def first_class_state(start: float | None) -> str:
-    if start is None:
-        return "none"
-    return FIRST_CLASS[min(max(int(start) - 7, 1), 5)]
-
-
-def describe_day(pattern: int, slots: int, clock: DayClock) -> dict[str, str]:
-    """Turn a pattern of busy slots into the three facts the network needs."""
-    busy = [s for s in range(slots) if pattern >> s & 1]
-    start = clock.first_start + busy[0] * clock.slot_hours if busy else None
-    idle = (busy[-1] - busy[0] + 1 - len(busy)) * clock.slot_hours if busy else 0
-    return {
-        "FirstClass": first_class_state(start),
-        "ClassHours": class_hours_state(len(busy) * clock.slot_hours),
-        "IdleHours": idle_hours_state(idle),
-    }
+    # The features are always read from the timetable, so their own tables are
+    # never used in a prediction. Equal chances are as good as any.
+    nodes = [Node(f, states, [], np.full(3, 1 / 3)) for f, (states, _) in FEATURES.items()]
+    nodes.append(Node("Overload", OVERLOAD, list(FEATURES), overload))
+    nodes.append(Node("Stress", STRESS, ["Overload"], np.array(stress)))
+    return BayesianNetwork(nodes)
 
 
 def stress_score(p: dict[str, float]) -> float:
@@ -145,64 +112,70 @@ def stress_score(p: dict[str, float]) -> float:
     return p["high"] + 0.5 * p["moderate"]
 
 
-def stress_table(net: BayesianNetwork, slots: int, clock: DayClock) -> np.ndarray:
-    """Stress score of every possible day pattern."""
-    known: dict[tuple, float] = {}
-    table = np.empty(1 << slots)
-    for pattern in range(1 << slots):
-        facts = describe_day(pattern, slots, clock)
-        key = tuple(facts.values())
-        if key not in known:
-            known[key] = stress_score(net.query("Stress", facts))
-        table[pattern] = known[key]
-    return table
+def hard_courses(inst: Instance) -> np.ndarray:
+    """ASSUMED: a course with 5 or more lectures a week counts as hard.
 
-
-SURVEY_COLUMNS = ["first_class", "class_hours", "idle_hours", "sleep_hours", "workload", "pss"]
-
-
-def learn_from_survey(net: BayesianNetwork, path, prior_weight: float = 20.0) -> int:
-    """Train the three stress tables on a survey CSV. Returns the rows used.
-
-    Columns: first_class (hour such as 8 or 10.5, empty for no classes),
-    class_hours, idle_hours, sleep_hours, workload (light, medium or heavy),
-    pss (Perceived Stress Scale total, 0-40).
+    ITC-2007 has no difficulty ratings. Teaching hours are only a stand-in.
     """
-    rows = []
-    with open(path, newline="", encoding="utf-8-sig") as file:
-        for line, r in enumerate(csv.DictReader(file), start=2):
-            try:
-                pss, workload = float(r["pss"]), r["workload"].strip().lower()
-                if not 0 <= pss <= 40 or workload not in WORKLOAD:
-                    raise ValueError("pss must be 0-40 and workload light, medium or heavy")
-                start = float(r["first_class"]) if r["first_class"].strip() else None
-                rows.append(
-                    {
-                        "FirstClass": first_class_state(start),
-                        "ClassHours": class_hours_state(float(r["class_hours"])),
-                        "IdleHours": idle_hours_state(float(r["idle_hours"])),
-                        "Sleep": "short"
-                        if float(r["sleep_hours"]) < Assumptions.short_sleep
-                        else "enough",
-                        "Workload": workload,
-                        "Stress": "low" if pss <= 13 else "moderate" if pss <= 26 else "high",
-                    }
-                )
-            except (KeyError, ValueError, AttributeError) as error:
-                raise ValueError(f"{path}, line {line}: {error!r}") from error
-    for name in ("Sleep", "Workload", "Stress"):
-        net.learn(name, rows, prior_weight)
-    return len(rows)
+    return np.array([c.lectures >= 5 for c in inst.courses])
 
 
-def variations() -> dict[str, Assumptions]:
+class WeekModel:
+    """Predicts stress for many weeks at once.
+
+    A day is a pattern of busy slots, stored as the bits of a number. Everything
+    needed about a pattern is worked out once, and the network is asked once for
+    each of the 243 combinations of features.
+    """
+
+    def __init__(self, net: BayesianNetwork, slots: int):
+        patterns = np.arange(1 << slots)
+        bits = (patterns[:, None] >> np.arange(slots)) & 1
+        self.lectures = bits.sum(axis=1)
+        first = bits.argmax(axis=1)
+        last = slots - 1 - bits[:, ::-1].argmax(axis=1)
+        self.gaps = np.where(self.lectures > 0, last - first + 1 - self.lectures, 0)
+        self.edges = bits[:, 0] + bits[:, -1]
+        self.pairs = np.bitwise_count(patterns & (patterns >> 1)).astype(int)
+        self.limits = [np.array(limits[1:]) for _, limits in FEATURES.values()]
+
+        self.table = np.empty((3,) * len(FEATURES))
+        for states in product(range(3), repeat=len(FEATURES)):
+            evidence = {f: FEATURES[f][0][s] for f, s in zip(FEATURES, states)}
+            self.table[states] = stress_score(net.query("Stress", evidence))
+
+    def features(self, busy: np.ndarray, hard: np.ndarray) -> list[np.ndarray]:
+        """The five features. Both inputs hold one day pattern per last axis."""
+        return [
+            self.lectures[busy].max(axis=-1),
+            self.gaps[busy].sum(axis=-1),
+            self.edges[busy].sum(axis=-1),
+            (busy > 0).sum(axis=-1),
+            self.pairs[hard].sum(axis=-1),
+        ]
+
+    def stress(self, busy: np.ndarray, hard: np.ndarray) -> np.ndarray:
+        values = self.features(busy, hard)
+        states = tuple(np.searchsorted(l, v, side="right") for l, v in zip(self.limits, values))
+        return self.table[states]
+
+
+def variations() -> dict[str, Parameters]:
     """Other reasonable choices for the ASSUMED numbers, to test how much they matter."""
-    base = Assumptions()
+    base = Parameters()
+
+    def scaled(factor):
+        return {
+            n: tuple(min(0.9, factor * v) for v in getattr(base, n))
+            for n in ("longest_day", "idle_gaps", "campus_days", "hard_pairs")
+        }
+
     return {
-        "workload has no effect": replace(base, workload_shift=0.0),
-        "workload effect doubled": replace(base, workload_shift=6.0),
-        "idle hours do not matter": replace(base, idle_push=(0.0, 0.0, 0.0)),
-        "idle hours matter twice as much": replace(base, idle_push=(0.0, 0.2, 0.5)),
-        "short sleep means under 5 h": replace(base, short_sleep=5.0),
-        "short sleep means under 7 h": replace(base, short_sleep=7.0),
+        "assumed effects halved": replace(base, **scaled(0.5)),
+        "assumed effects doubled": replace(base, **scaled(2.0)),
+        "long days do not matter": replace(base, longest_day=(0.0, 0.0)),
+        "idle gaps do not matter": replace(base, idle_gaps=(0.0, 0.0)),
+        "edge lectures do not matter": replace(base, edge_lectures=(0.0, 0.0)),
+        "campus days do not matter": replace(base, campus_days=(0.0, 0.0)),
+        "hard pairs do not matter": replace(base, hard_pairs=(0.0, 0.0)),
     }
