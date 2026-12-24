@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 
 from timetabler import approach_a
-from timetabler.instance import Instance, load_ctt
+from timetabler.instance import load_ctt
 from timetabler.ranking import (
     STRESS_WEIGHT,
     difference,
@@ -26,18 +26,9 @@ from timetabler.ranking import (
 from timetabler.report import write_report
 from timetabler.scoring import Scorer
 from timetabler.stress import WeekModel, build_network, variations
+from timetabler.timetable import read_solution
 
 FEATURE_NAMES = ["longest day", "idle", "first/last slot", "days", "hard pairs"]
-
-
-def read_solution(path: Path, inst: Instance) -> np.ndarray:
-    """A plan from an ITC-2007 solution file: course, room, day, period per line."""
-    index = {c.id: i for i, c in enumerate(inst.courses)}
-    plan = np.zeros((len(index), inst.periods), dtype=bool)
-    for line in path.read_text(encoding="utf-8").splitlines():
-        course, _, day, slot = line.split()
-        plan[index[course], int(day) * inst.slots + int(slot)] = True
-    return plan
 
 
 def main() -> None:

@@ -8,35 +8,43 @@ import pandas as pd
 import streamlit as st
 
 from timetabler.instance import load_ctt
-from timetabler.ranking import Option, generate, top_options
+from timetabler.ranking import Option, generate, make_option, top_options
 from timetabler.report import DAY_NAMES
+from timetabler.scoring import Scorer
 from timetabler.stress import WeekModel, build_network
+from timetabler.timetable import read_solution
 
-DATA = Path(__file__).parent / "data" / "itc2007"
-APPROACHES = {"A": "constraint search", "B": "genetic algorithm"}
+# data/college is not on GitHub. docs/COLLEGE.md says how to make its files.
+FOLDERS = [Path(__file__).parent / "data" / name for name in ("college", "itc2007")]
+APPROACHES = {
+    "A": "Approach A, constraint search",
+    "B": "Approach B, genetic algorithm",
+    "current": "Made by the college",
+}
 
 
 def week_grid(option: Option, group: str) -> pd.DataFrame:
     """One group's week: a row per slot, a column per day."""
     inst = option.timetable.instance
-    courses = set(inst.curricula[group])
+    length = {c.id: c.length for c in inst.courses if c.id in inst.curricula[group]}
     grid = pd.DataFrame(
         "",
         index=[f"Slot {i}" for i in range(1, inst.slots + 1)],
         columns=DAY_NAMES[: inst.days],
     )
     for p in option.timetable.placements:
-        if p.course in courses:
-            grid.iloc[p.slot, p.day] = f"{p.course}, room {p.room}"
+        for slot in range(p.slot, p.slot + length.get(p.course, 0)):
+            grid.iloc[slot, p.day] = f"{p.course}, room {p.room}" if p.room else p.course
     return grid
 
 
 def as_csv(option: Option) -> bytes:
+    length = {c.id: c.length for c in option.timetable.instance.courses}
     text = io.StringIO()
     writer = csv.writer(text, lineterminator="\r\n")
-    writer.writerow(["course", "day", "slot", "room"])
+    writer.writerow(["course", "day", "first slot", "slots", "room"])
     for p in sorted(option.timetable.placements, key=lambda p: (p.day, p.slot, p.room)):
-        writer.writerow([p.course, DAY_NAMES[p.day], p.slot + 1, p.room])
+        writer.writerow([p.course, DAY_NAMES[p.day], p.slot + 1, length[p.course], p.room])
     return text.getvalue().encode("utf-8-sig")  # so that Excel reads it correctly
 
 
@@ -48,16 +56,22 @@ def show_week(option: Option, group: str) -> None:
     st.table(week_grid(option, group))
 
 
-def search(problem: str, points: int, seconds: int) -> dict:
-    inst = load_ctt(DATA / f"{problem}.ctt")
-    model = WeekModel(build_network(), inst.slots)
+def problems() -> dict[str, Path]:
+    return {p.stem: p for folder in FOLDERS for p in sorted(folder.glob("*.ctt"))}
+
+
+def search(path: Path, points: int, seconds: int) -> dict:
+    inst = load_ctt(path)
+    model = WeekModel(build_network(), inst.slots, inst.periods_per_lecture)
     weight = 100.0 * points  # the score runs from 0 to 1 inside the program
     candidates = generate(inst, model, seconds, stress_weight=weight)
-    return {
-        "problem": problem,
-        "points": points,
-        "options": top_options(inst, model, candidates, stress_weight=weight),
-    }
+    options = top_options(inst, model, candidates, stress_weight=weight)
+    timetables = {f"Option {i}": o for i, o in enumerate(options, 1)}
+    in_use = path.with_name("current.sol")
+    if options and in_use.exists():
+        scorer = Scorer(inst, model, weight)
+        timetables["In use now"] = make_option(scorer, "current", read_solution(in_use, inst))
+    return {"problem": path.stem, "points": points, "timetables": timetables}
 
 
 def main() -> None:
@@ -65,7 +79,7 @@ def main() -> None:
     st.title("Stress-aware timetables")
 
     with st.sidebar:
-        problem = st.selectbox("Problem", sorted(p.stem for p in DATA.glob("*.ctt")))
+        problem = st.selectbox("Problem", list(problems()))
         points = st.slider(
             "Importance of low stress",
             0,
@@ -77,18 +91,19 @@ def main() -> None:
         seconds = st.slider("Search time in seconds", 5, 120, 30, step=5)
         if st.button("Generate", type="primary", width="stretch"):
             with st.spinner(f"Searching for {seconds} seconds"):
-                st.session_state.result = search(problem, points, seconds)
+                st.session_state.result = search(problems()[problem], points, seconds)
 
     result = st.session_state.get("result")
     if result is None:
         st.write("Choose a problem and press Generate to get three timetables without clashes.")
         return
-    options: list[Option] = result["options"]
-    if not options:
+    timetables: dict[str, Option] = result["timetables"]
+    if not timetables:
         st.error("No timetable without clashes was found. Try a longer search time.")
         return
 
-    inst = options[0].timetable.instance
+    names = list(timetables)
+    inst = timetables[names[0]].timetable.instance
     st.caption(
         f"Results for {result['problem']} with importance {result['points']}. The workload score "
         "runs from 0 to 100. It is advice from a rough model, not a measurement of stress."
@@ -99,8 +114,7 @@ def main() -> None:
             f"{inst.seats_short} seat too small."
         )
 
-    names = [f"Option {i}" for i in range(1, len(options) + 1)]
-    for column, name, o in zip(st.columns(len(options)), names, options):
+    for column, (name, o) in zip(st.columns(len(names)), timetables.items()):
         with column.container(border=True):
             st.metric(f"{name}, workload score", f"{100 * o.score.stress:.1f}")
             st.write(
@@ -108,7 +122,7 @@ def main() -> None:
                 f"worst-off group {100 * o.score.worst_stress:.1f}"
             )
             st.write(f"Competition penalty {sum(o.penalties.values())}")
-            st.write(f"Approach {o.timetable.approach}, {APPROACHES[o.timetable.approach]}")
+            st.write(APPROACHES[o.timetable.approach])
             st.download_button(
                 "Choose and save as CSV",
                 as_csv(o),
@@ -120,21 +134,22 @@ def main() -> None:
 
     groups = list(inst.curricula)
     group = st.selectbox(
-        "Student group", groups, index=int(options[0].group_stress.argmax()),
+        "Student group", groups, index=int(timetables[names[0]].group_stress.argmax()),
         help="Starts with the group that is worst off in option 1.",
     )
     one, two = st.tabs(["One timetable", "Compare two"])
     with one:
         shown = st.radio("Timetable", names, horizontal=True)
-        show_week(options[names.index(shown)], group)
+        show_week(timetables[shown], group)
     with two:
-        if len(options) < 2:
+        if len(names) < 2:
             st.write("There is only one option to show.")
         else:
-            for column, default in zip(st.columns(2), (0, 1)):
+            # The last one is the timetable in use now, when there is one.
+            for side, (column, default) in enumerate(zip(st.columns(2), (0, len(names) - 1))):
                 with column:
-                    shown = st.selectbox("Timetable", names, index=default, key=f"side-{default}")
-                    show_week(options[names.index(shown)], group)
+                    shown = st.selectbox("Timetable", names, index=default, key=f"side-{side}")
+                    show_week(timetables[shown], group)
 
 
 # The search starts extra processes, which load this file again on Windows.

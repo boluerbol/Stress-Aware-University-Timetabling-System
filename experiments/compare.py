@@ -10,13 +10,14 @@ import argparse
 import csv
 import os
 from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import get_context
 from pathlib import Path
 
 import numpy as np
 
 from timetabler import approach_a, approach_b
 from timetabler.instance import load_ctt
-from timetabler.ranking import STRESS_WEIGHT
+from timetabler.ranking import STRESS_WEIGHT, one_thread_each
 from timetabler.scoring import Scorer
 from timetabler.stress import WeekModel, build_network, variations
 
@@ -28,7 +29,7 @@ METHODS = [FIRST, RANKED, AWARE, GENETIC]
 def run(job):
     problem, method, seed, seconds = job
     inst = load_ctt(DATA / f"{problem}.ctt")
-    model = WeekModel(build_network(), inst.slots)
+    model = WeekModel(build_network(), inst.slots, inst.periods_per_lecture)
     if method == RANKED:  # the same timetables as FIRST, but chosen by stress
         found = approach_a.solve(Scorer(inst, model, 0), seconds, seed)
     elif method == AWARE:
@@ -50,7 +51,7 @@ def run(job):
         row |= {"stress": 100 * score.stress, "average": 100 * score.mean_stress,
                 "worst": 100 * score.worst_stress, "penalty": score.penalty}
         for label, params in variations().items():
-            other = WeekModel(build_network(params), inst.slots)
+            other = WeekModel(build_network(params), inst.slots, inst.periods_per_lecture)
             row[label] = 100 * Scorer(inst, other, 0).score(plan).stress
     return rows
 
@@ -66,7 +67,7 @@ def main():
     jobs = [(p, m, s, args.seconds) for p in args.problems for m in (RANKED, AWARE, GENETIC)
             for s in range(args.seeds)]
     # One job per core: the searches are limited by time, so sharing is unfair.
-    with ProcessPoolExecutor(max_workers=os.cpu_count()) as pool:
+    with one_thread_each(), ProcessPoolExecutor(os.cpu_count(), mp_context=get_context("spawn")) as pool:
         rows = [row for rows in pool.map(run, jobs) for row in rows]
 
     args.output.parent.mkdir(parents=True, exist_ok=True)

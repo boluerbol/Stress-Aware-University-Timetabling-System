@@ -6,6 +6,7 @@ list of placed lectures only, so a bug in a solver cannot hide itself here.
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
@@ -57,6 +58,16 @@ def assign_rooms(inst: Instance, plan: np.ndarray) -> list[Placement]:
             day, slot = divmod(period, inst.slots)
             placements.append(Placement(inst.courses[c].id, day, slot, room.id))
     return placements
+
+
+def read_solution(path: Path, inst: Instance) -> np.ndarray:
+    """A plan from an ITC-2007 solution file: course, room, day, period per line."""
+    index = {c.id: i for i, c in enumerate(inst.courses)}
+    plan = np.zeros((len(index), inst.periods), dtype=bool)
+    for line in path.read_text(encoding="utf-8").splitlines():
+        course, _, day, slot = line.split()
+        plan[index[course], int(day) * inst.slots + int(slot)] = True
+    return plan
 
 
 def find_clashes(tt: Timetable) -> list[str]:
