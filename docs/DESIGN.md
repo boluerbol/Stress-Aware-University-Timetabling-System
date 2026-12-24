@@ -1,0 +1,171 @@
+# Design
+
+## The idea in four steps
+
+1. **Read** a problem: courses, teachers, rooms, student groups (curricula).
+2. **Build** many clash-free timetables with two approaches, A and B.
+3. **Score** each one: a Bayesian network predicts stress for every group.
+4. **Show** the three calmest that really differ. A person chooses.
+
+The solver creates timetables and the network only judges them.
+
+## Hard rules
+
+Every timetable must satisfy all of these. `find_clashes` checks them with code
+that shares nothing with the solvers, so a solver bug cannot hide itself.
+
+- every lecture is placed
+- a room, a teacher or a student group is never in two places at once
+- a teacher is never scheduled when unavailable
+- the room is large enough
+
+In comp01 the last rule is impossible: 64 lectures need a big room and the two
+big rooms offer 60 places a week. The program finds the smallest shortage that
+makes a solution possible (one seat) and says so on the page. The original
+competition treats room size as a penalty, not a hard rule.
+
+## Approach A: constraint search
+
+Each lecture is a variable. Its domain is every (period, room) it could use.
+
+- **Backtracking** places one lecture at a time and steps back at a dead end.
+- **Most constrained first** picks the lecture with the fewest options left,
+  because it is the most likely to run out.
+- **Forward checking** removes options that the new placement rules out.
+- **AC-3** repeats that whenever a lecture's options shrink to one period.
+- **Random restarts** give up on an unlucky attempt, and also make the
+  timetables different from each other.
+
+Local search then lowers the competition's own penalty by moving one lecture at
+a time. It uses simulated annealing: it sometimes accepts a worse timetable, less
+and less often, so that it does not get stuck. Stress plays no part until the
+final ranking. Up to 50 timetables are ranked.
+
+## Approach B: genetic algorithm
+
+A group of 24 timetables from A's constraint solver evolves. Two good ones are
+mixed (each course takes its times from one parent), changed a little, and
+repaired where lectures clash. The child replaces the worst one if it is better.
+
+    cost = 1,000,000 x broken rules + 500 x stress + competition penalty
+
+The weight 500 is our choice (`--stress-weight`). It makes one point of stress
+worth 5 penalty points. B runs three times side by side, because one run ends
+with nearly identical timetables.
+
+## The Bayesian network
+
+Five features of a group's week, all read from the timetable, lead to a hidden
+node "overload", which leads to stress (low, moderate, high).
+
+| Feature | States |
+| --- | --- |
+| Lectures on the longest day | up to 3, 4, 5 or more |
+| Idle slots between classes, per week | none, 1-2, 3 or more |
+| Lectures in the first or last slot, per week | up to 2, 3-5, 6 or more |
+| Days on campus | up to 3, 4, 5 or more |
+| Hard lectures back to back, per week | none, 1-2, 3 or more |
+
+**Noisy-OR.** Three states for five features give 243 combinations, far too many
+to set one by one. Instead each bad feature is a separate chance of overload,
+and a student stays fine only if all of them fail.
+
+**Variable elimination** answers "how likely is high stress?" by multiplying
+only the tables that mention an unknown node, then summing that node out. Tests
+compare it with the slow, obvious method of adding up every combination.
+
+**Score.** P(high) + half of P(moderate), from 0 to 100. With our numbers the
+calmest possible week scores 44.5 and the worst 61.9, so a difference of a
+few points is not small. A timetable's score is 75% the average group and 25%
+the worst-off group, so that one group cannot be sacrificed for the others.
+
+### Which numbers are real
+
+Nothing has been learned from student answers yet. These numbers come from
+published studies:
+
+| Number | Source |
+| --- | --- |
+| Students sleep 7.4 h on average, spread 1.3 h (940 students) | [PMC10487416](https://pmc.ncbi.nlm.nih.gov/articles/PMC10487416/) |
+| They sleep 1.16 h less before an 08:00 class (181 students) | [Yeo et al. 2023](https://pmc.ncbi.nlm.nih.gov/articles/PMC10129866/) |
+| Stress scale 0-40: good sleepers 17.57 (spread 6.72), poor sleepers 24.38 (6.23), 1,684 students | [PMC9915447](https://pmc.ncbi.nlm.nih.gov/articles/PMC9915447/) |
+
+These are our assumptions:
+
+- An overloaded week feels like the week of a poor sleeper.
+- Stress scores follow a bell curve, cut at the usual limits of the scale.
+- A night under 6 hours is a short night, and overload in a week without bad
+  features is as common as short nights are normally.
+- Many first or last slots act like 08:00 classes. The study covers early
+  classes only. Late ones are our addition.
+- The effects of long days, idle gaps, campus days and hard pairs.
+- A course with 5 or more lectures a week is hard. ITC-2007 has no ratings.
+
+The studies show that things occur together, not that one causes the other.
+
+### Learning
+
+`BayesianNetwork.learn` counts answers and adds one imaginary answer to every
+cell (Laplace smoothing). Overload is never observed, so each answer counts
+partly as "yes" and partly as "no", in the proportions the network currently
+believes, and the counting is repeated until it settles. This is called
+expectation-maximisation. It is tested on made-up data from a known network,
+which shows that the code works and says nothing about real students.
+
+## Evaluation without a survey
+
+| Question | Test |
+| --- | --- |
+| Are the timetables free of clashes? | independent checker |
+| Is the inference correct? | comparison with full enumeration |
+| Which solver techniques matter? | switch them off one at a time |
+| Does aiming for low stress help? | A not ranked, A ranked, A stress-aware, B |
+| Do our assumptions decide the result? | change them and score again |
+
+**What this cannot show:** that the score matches what real students feel. That
+needs real answers, from a survey or a dataset with timetables and stress.
+
+## First results
+
+24 December 2026, on a 4-core cloud machine, not the laptop. Small runs, so
+treat them as a first look.
+
+**Solver techniques** (4 runs of up to 3 seconds, comp01, comp02, comp05, comp11):
+
+- Plain backtracking solved only comp11.
+- With most-constrained-first ordering alone, 15 of 16 runs succeeded.
+- With ordering and forward checking, all 16 succeeded, each problem in a
+  median of 0.07 seconds or less.
+- AC-3 on top changed nothing: exactly the same number of steps. With this
+  ordering, a lecture with one option left is placed next anyway, so forward
+  checking already does AC-3's work.
+
+**Approaches** (15 seconds, average of 2 runs, lower is better):
+
+| Problem | A not ranked | A ranked | A stress-aware | B genetic |
+| --- | --- | --- | --- | --- |
+| comp01 stress | 58.6 | 58.0 | 56.6 | 57.2 |
+| comp02 stress | 55.7 | 55.5 | 54.3 | 55.1 |
+| comp03 stress | 54.9 | 54.2 | 53.3 | 54.0 |
+| comp05 stress | 54.1 | 54.1 | 54.0 | 53.7 |
+| comp11 stress | 59.9 | 59.0 | 57.0 | 58.1 |
+| comp01 penalty | 6 | 10 | 4 | 6 |
+| comp02 penalty | 188 | 198 | 120 | 167 |
+| comp03 penalty | 179 | 180 | 132 | 194 |
+| comp05 penalty | 775 | 775 | 689 | 524 |
+| comp11 penalty | 0 | 2 | 0 | 0 |
+
+- B finds calmer timetables than A on all five problems.
+- Adding the stress score to A's local search (the stretch goal) beats B on
+  four of the five. It spends its time on 3 timetables and plain A on up to 50, so
+  part of its lower penalty comes from that.
+- Both effects are modest, 0.4 to 2.9 points against A not ranked, except comp05
+  where stress-aware A gains only 0.1.
+- B stayed ahead of A in 34 of 35 checks with changed assumptions. The
+  exception is comp05 when idle gaps do not matter.
+
+## Next
+
+1. Real stress data, if it can be found.
+2. The Streamlit app with a stress slider, then deployment.
+3. A real university timetable, longer runs, all planned instances.

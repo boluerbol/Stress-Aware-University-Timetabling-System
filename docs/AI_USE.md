@@ -1,0 +1,16 @@
+# How AI was used
+
+- Claude (Anthropic) helped to compare project ideas and to structure the
+  proposal. The author chose the project and approved the design.
+- Claude wrote the first version of the code, the tests, the experiments and
+  the documents in this repository, following the author's proposal. Commits
+  made by Claude carry a "Co-Authored-By: Claude" line.
+- Claude searched for the published studies used in the stress model and read
+  them through a tool that summarises web pages. The author still has to check
+  the quoted figures against the papers.
+
+This differs from section 8 of the proposal, which said the author would write
+the code. The author reports that the teacher allows AI-written code if the
+author takes responsibility for it.
+
+Update this file when the author changes or adds code.
