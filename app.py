@@ -22,7 +22,7 @@ def week_grid(option: Option, group: str) -> pd.DataFrame:
     courses = set(inst.curricula[group])
     grid = pd.DataFrame(
         "",
-        index=pd.Index(range(1, inst.slots + 1), name="Slot"),
+        index=[f"Slot {i}" for i in range(1, inst.slots + 1)],
         columns=DAY_NAMES[: inst.days],
     )
     for p in option.timetable.placements:
