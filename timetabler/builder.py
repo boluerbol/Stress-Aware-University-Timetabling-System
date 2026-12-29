@@ -14,10 +14,11 @@ from .instance import Course, Instance, Room
 from .report import DAY_NAMES
 from .stress import HARD_WORDS, subject
 
-LESSONS = ["Subject", "Teacher", "Groups", "Lessons a week", "Students", "Hard"]
-TEACHERS = ["Teacher", "Days off"]
-ROOMS = ["Room", "Seats"]
+LESSONS = ["Subject", "Teacher", "Groups", "Lessons a week", "Students", "Hard", "Room type"]
+TEACHERS = ["Teacher", "Days off", "Hours off"]
+ROOMS = ["Room", "Seats", "Type"]
 MAX_ROWS = 400
+EVERY_DAY = "Every day"
 
 
 @dataclass
@@ -44,9 +45,9 @@ def clock(minutes: int) -> str:
 
 def empty() -> Draft:
     return Draft(
-        pd.DataFrame([["", "", "", 2, 25, False]], columns=LESSONS),
-        pd.DataFrame([["", []]], columns=TEACHERS),
-        pd.DataFrame([["Room 1", 30]], columns=ROOMS),
+        pd.DataFrame([["", "", "", 2, 25, False, ""]], columns=LESSONS),
+        pd.DataFrame([["", [], []]], columns=TEACHERS),
+        pd.DataFrame([["Room 1", 30, ""]], columns=ROOMS),
     )
 
 
@@ -70,12 +71,12 @@ def example() -> Draft:
         ("Sport", "Bakirov", "CS-1, CS-2", 1, 50, False),
         ("Sport", "Bakirov", "EC-1, EC-2", 1, 45, False),
     ]
+    rows = [(*r, "Computers" if r[0] == "Programming" else "") for r in rows]
     return Draft(
         pd.DataFrame(rows, columns=LESSONS),
-        pd.DataFrame([["Lee", ["Fri"]], ["Novak", ["Mon", "Tue"]]], columns=TEACHERS),
-        pd.DataFrame(
-            [["Hall", 100], ["B-1", 60], ["A-1", 50], ["A-2", 30], ["Lab", 30]], columns=ROOMS
-        ),
+        pd.DataFrame([["Lee", ["Fri"], []], ["Novak", ["Mon", "Tue"], []]], columns=TEACHERS),
+        pd.DataFrame([["Hall", 100, ""], ["B-1", 60, ""], ["A-1", 50, ""], ["A-2", 30, ""],
+                      ["Lab", 30, "Computers"]], columns=ROOMS),
     )
 
 
@@ -107,6 +108,12 @@ class _Row:
     lessons: int
     students: int
     hard: bool
+    room_type: str
+
+
+def room_type(value) -> str:
+    """The same type for "Computers" and " computers "."""
+    return " ".join(text(value).lower().split())
 
 
 def _rows(draft: Draft) -> list[_Row]:
@@ -115,21 +122,47 @@ def _rows(draft: Draft) -> list[_Row]:
         subject, teacher, groups = text(r[0]), text(r[1]), names(text(r[2]))
         if subject or teacher or groups:  # an untouched row is no mistake
             hard = r[5] is True or text(r[5]).lower() in ("true", "yes", "1", "1.0")
-            rows.append(_Row(line, subject, teacher, groups, number(r[3]), number(r[4]), hard))
+            rows.append(_Row(line, subject, teacher, groups, number(r[3]), number(r[4]), hard, room_type(r[6])))
     return rows
 
 
-def _days_off(draft: Draft) -> dict[str, set[int]]:
-    result: dict[str, set[int]] = {}
-    for teacher, days in draft.teachers[TEACHERS].itertuples(index=False):
+def hour_choices(days: int, slots: int) -> list[str]:
+    """ "Mon 1" is the first lesson on Monday, "Every day 1" the first lesson of all days."""
+    return [f"{day} {s}" for day in [EVERY_DAY, *DAY_NAMES[:days]] for s in range(1, slots + 1)]
+
+
+def hours(value) -> list[str]:
+    """Hours off as a list. People may also write "mon 1-3" in Excel."""
+    result = []
+    for part in value if isinstance(value, (list, tuple)) else names(text(value)):
+        found = re.fullmatch(r"\s*([a-z ]*[a-z])\.?\s*(\d{1,2})(?:\s*[-–]\s*(\d{1,2}))?\s*", part, re.IGNORECASE)
+        if not found:
+            continue
+        word = " ".join(found[1].lower().split())
+        day = EVERY_DAY if word in ("every day", "daily") else word[:3].title()
+        if day == EVERY_DAY or day in DAY_NAMES[:7]:
+            result += [f"{day} {s}" for s in range(int(found[2]), int(found[3] or found[2]) + 1)]
+    return list(dict.fromkeys(result))
+
+
+def _times_off(draft: Draft) -> dict[str, set[tuple[int, int]]]:
+    """Teacher -> every (day, lesson) at which they cannot teach."""
+    result: dict[str, set[tuple[int, int]]] = {}
+    for teacher, days, single in draft.teachers[TEACHERS].itertuples(index=False):
+        off = result.setdefault(text(teacher), set())
         chosen = days if isinstance(days, (list, tuple)) else names(text(days))
         numbers = {DAY_NAMES.index(d[:3].title()) for d in chosen if d[:3].title() in DAY_NAMES}
-        result.setdefault(text(teacher), set()).update(d for d in numbers if d < draft.days)
+        off.update((d, s) for d in numbers for s in range(draft.slots))
+        for entry in hours(single):
+            day, slot = entry.rsplit(" ", 1)
+            off.update((d, int(slot) - 1) for d in range(draft.days) if day in (EVERY_DAY, DAY_NAMES[d]))
+        result[text(teacher)] = {(d, s) for d, s in off if d < draft.days and 0 <= s < draft.slots}
     return result
 
 
 def _rooms(draft: Draft) -> list[Room]:
-    return [Room(text(n), number(s)) for n, s in draft.rooms[ROOMS].itertuples(index=False) if text(n)]
+    return [Room(text(n), number(s), room_type(t))
+            for n, s, t in draft.rooms[ROOMS].itertuples(index=False) if text(n)]
 
 
 def totals(draft: Draft) -> tuple[int, int, int, int]:
@@ -141,7 +174,7 @@ def totals(draft: Draft) -> tuple[int, int, int, int]:
 
 def check(draft: Draft) -> list[str]:
     """Everything that makes a timetable impossible, in words a teacher can act on."""
-    rows, rooms, off = _rows(draft), _rooms(draft), _days_off(draft)
+    rows, rooms, off = _rows(draft), _rooms(draft), _times_off(draft)
     if not rows:
         return ["Add at least one lesson."]
     problems = []
@@ -166,29 +199,36 @@ def check(draft: Draft) -> list[str]:
         for g in r.groups:
             load["Group", g] = load.get(("Group", g), 0) + r.lessons
     for (kind, name), lessons in load.items():
-        free_days = draft.days - len(off.get(name, ())) if kind == "Teacher" else draft.days
-        if name and lessons > free_days * draft.slots:
-            problems.append(f"{kind} {name} has {lessons} lessons, but only {free_days * draft.slots} "
-                            "places in the week.")
-    if rooms and (total := sum(r.lessons for r in rows)) > len(rooms) * week:
-        problems.append(f"There are {total} lessons, but the rooms offer only {len(rooms) * week} places.")
+        places = week - len(off.get(name, ())) if kind == "Teacher" else week
+        if name and lessons > places:
+            problems.append(f"{kind} {name} has {lessons} lessons, but only {places} places in the week.")
+    for kind in sorted({r.room_type for r in rows}) if rooms else ():
+        total = sum(r.lessons for r in rows if r.room_type == kind)
+        count = sum(r.kind == kind for r in rooms)
+        if not count:
+            line = next(r.line for r in rows if r.room_type == kind)
+            problems.append(f"Row {line} needs a room of type {kind}, but no room has that type." if kind else
+                            f"Row {line} needs an ordinary room, but every room has a type.")
+        elif total > count * week:
+            which = f"rooms of type {kind}" if kind else "ordinary rooms"
+            problems.append(f"There are {total} lessons for {which}, but they offer only {count * week} places.")
     return problems
 
 
 def build(draft: Draft) -> Instance:
     """The problem that both approaches solve. Call `check` first."""
     rows = _rows(draft)
-    off = _days_off(draft)
+    off = _times_off(draft)
     seen: dict[str, int] = {}
     courses, curricula, unavailable = [], {}, []
     for r in rows:
         seen[r.subject] = seen.get(r.subject, 0) + 1
         course = Course(f"{r.subject}_{seen[r.subject]}", r.teacher, r.lessons,
-                        min(r.lessons, draft.days), r.students)
+                        min(r.lessons, draft.days), r.students, room_kind=r.room_type)
         courses.append(course)
         for g in r.groups:
             curricula.setdefault(g, []).append(course.id)
-        unavailable += [(course.id, d, s) for d in off.get(r.teacher, ()) for s in range(draft.slots)]
+        unavailable += [(course.id, d, s) for d, s in sorted(off.get(r.teacher, ()))]
     inst = Instance("My timetable", draft.days, draft.slots, courses, _rooms(draft), curricula, unavailable)
     inst.hard_subjects = {r.subject for r in rows if r.hard}
     return inst
@@ -218,10 +258,11 @@ def to_excel(draft: Draft) -> bytes:
     lessons = [[None if not isinstance(v, (list, str)) and pd.isna(v) else v for v in row]
                for row in draft.lessons[LESSONS].astype(object).to_numpy().tolist()]
     _write(book, "Lessons", [LESSONS, *lessons])
-    teachers = [[text(t), ", ".join(d) if isinstance(d, (list, tuple)) else text(d)]
-                for t, d in draft.teachers[TEACHERS].itertuples(index=False)]
+    teachers = [[text(t), *(", ".join(v) if isinstance(v, (list, tuple)) else text(v) for v in off)]
+                for t, *off in draft.teachers[TEACHERS].itertuples(index=False)]
     _write(book, "Teachers", [TEACHERS, *teachers])
-    _write(book, "Rooms", [ROOMS, *[[r.id, r.capacity] for r in _rooms(draft)]])
+    _write(book, "Rooms", [ROOMS, *[[text(n), number(s), text(t)]
+                                    for n, s, t in draft.rooms[ROOMS].itertuples(index=False) if text(n)]])
     _write(book, "Week", [["Setting", "Value"], ["Days", draft.days], ["Lessons a day", draft.slots],
                           ["First lesson", draft.first_lesson], ["Minutes", draft.minutes],
                           ["Break", draft.pause]])
@@ -245,20 +286,23 @@ def from_excel(file) -> Draft:
         "Groups": lessons["Groups"].map(text), "Lessons a week": lessons["Lessons a week"].map(number),
         "Students": lessons["Students"].map(number) if "Students" in lessons else 25,
     })
+    kinds = sheets["Lessons"]["Room type"].map(text) if "Room type" in sheets["Lessons"] else ""
     guessed = lessons["Subject"].map(sounds_hard)
     if "Hard" in sheets["Lessons"]:
         given = sheets["Lessons"]["Hard"].map(lambda v: text(v).lower())
         guessed = given.isin(["true", "yes", "1", "1.0"]) | (given == "") & guessed
-    draft = replace(draft, lessons=lessons.assign(Hard=guessed.astype(bool)))
-    if set(ROOMS) <= set(sheets.get("Rooms", ())):
+    draft = replace(draft, lessons=lessons.assign(**{"Hard": guessed.astype(bool), "Room type": kinds}))
+    if {"Room", "Seats"} <= set(sheets.get("Rooms", ())):
         rooms = sheets["Rooms"]
-        draft.rooms = pd.DataFrame({"Room": rooms["Room"].map(text), "Seats": rooms["Seats"].map(number)})
-    if set(TEACHERS) <= set(sheets.get("Teachers", ())):
-        teachers = sheets["Teachers"]
+        draft.rooms = pd.DataFrame({"Room": rooms["Room"].map(text), "Seats": rooms["Seats"].map(number),
+                                    "Type": rooms["Type"].map(text) if "Type" in rooms else ""})
+    if "Teacher" in sheets.get("Teachers", ()):
+        teachers = sheets["Teachers"].reindex(columns=TEACHERS)
         draft.teachers = pd.DataFrame({
             "Teacher": teachers["Teacher"].map(text),
             "Days off": [[d[:3].title() for d in names(text(v)) if d[:3].title() in DAY_NAMES]
                          for v in teachers["Days off"]],
+            "Hours off": teachers["Hours off"].map(hours),
         })
     if {"Setting", "Value"} <= set(sheets.get("Week", ())):
         week = dict(zip(sheets["Week"]["Setting"], sheets["Week"]["Value"]))

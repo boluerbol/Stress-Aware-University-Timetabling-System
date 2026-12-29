@@ -23,6 +23,7 @@ def test_the_example_is_possible_and_becomes_a_problem():
 def test_excel_brings_everything_back():
     draft = replace(builder.example(), days=6, slots=7, first_lesson="09:15", minutes=45, pause=5)
     draft.lessons.loc[0, "Subject"] = "=1+1"  # must stay text
+    draft.teachers.at[0, "Hours off"] = ["Mon 1", "Every day 7"]
     again = builder.from_excel(io.BytesIO(builder.to_excel(draft)))
     for table in ("lessons", "teachers", "rooms"):
         assert getattr(again, table).to_dict("list") == getattr(draft, table).to_dict("list")
@@ -56,7 +57,7 @@ def test_mistakes_are_explained():
     draft.rooms = draft.rooms.iloc[:1]
     problems = " ".join(builder.check(draft))
     for part in ("Row 1 needs a teacher.", "Row 1 needs at least 1 lesson", "Teacher Lee has 43 lessons, but only 24",
-                 "Group CS-1 has", "rooms offer only 30"):
+                 "Group CS-1 has", "Row 2 needs a room of type computers"):
         assert part in problems
     assert builder.check(builder.empty()) == ["Add at least one lesson."]
 
@@ -73,3 +74,33 @@ def test_views_and_excel_show_every_lesson():
         builder.timetable_excel([groups, teachers, rooms], 5, builder.example().times())))
     assert book.sheetnames == ["Groups", "Teachers", "Rooms"]
     assert book["Teachers"]["B4"].value == "Mathematics\nCS-1, CS-2 · A-1"
+
+
+def test_hours_off_block_single_lessons():
+    draft = builder.example()
+    draft.teachers.at[0, "Hours off"] = ["Mon 1", "Every day 6", "Sat 2", "Tue 9"]  # the last two: outside the week
+    draft.teachers.loc[2] = ["Kim", None, None]
+    assert builder.check(draft) == []
+    inst = builder.build(draft)
+    lee = [c.teacher for c in inst.courses].index("Lee")
+    blocked = inst.blocked[lee].reshape(5, 6)
+    assert blocked[0].tolist() == [True] + [False] * 4 + [True]
+    assert blocked[1:4].tolist() == [[False] * 5 + [True]] * 3 and blocked[4].all()
+    draft.teachers.at[0, "Hours off"] = builder.hours("every day 1-6")
+    assert "Teacher Lee has 6 lessons, but only 0 places in the week." in builder.check(draft)
+
+
+def test_hours_can_be_typed_in_excel():
+    assert builder.hours("mon 1-3; Friday 2, every day 6, nonsense") == [
+        "Mon 1", "Mon 2", "Mon 3", "Fri 2", "Every day 6"]
+    assert builder.hours(None) == builder.hours(float("nan")) == []
+
+
+def test_types_of_rooms_are_compared_without_capitals():
+    draft = builder.example()
+    draft.lessons.loc[14, "Room type"] = " gym "
+    assert builder.check(draft) == ["Row 15 needs a room of type gym, but no room has that type."]
+    draft.rooms.loc[5] = ["Sports hall", 60, "Gym"]
+    assert builder.check(draft) == []
+    draft.lessons["Room type"] = "gym"
+    assert builder.check(draft) == ["There are 35 lessons for rooms of type gym, but they offer only 30 places."]

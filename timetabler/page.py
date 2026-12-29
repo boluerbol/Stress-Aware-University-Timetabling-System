@@ -178,6 +178,9 @@ def lessons_step() -> tuple[str, builder.Draft | None, Path | None, list[str]]:
             "Students": st.column_config.NumberColumn(min_value=0, max_value=2000, step=1, default=25),
             "Hard": st.column_config.CheckboxColumn(
                 help="Hard lessons in a row or late in the day cost calm points.", default=False),
+            "Room type": st.column_config.TextColumn(
+                help="Only for lessons that need a special room, such as Computers or Gym. "
+                "Write the same word next to the room.", default=""),
         },
     )
     left, middle, right = st.columns(3)
@@ -185,14 +188,21 @@ def lessons_step() -> tuple[str, builder.Draft | None, Path | None, list[str]]:
         st.subheader("Rooms")
         rooms = st.data_editor(
             draft.rooms, num_rows="dynamic", hide_index=True, width="stretch", key=f"rooms-{version}",
-            column_config={"Seats": st.column_config.NumberColumn(min_value=1, max_value=5000, step=1,
-                                                                  default=30)})
+            column_config={
+                "Seats": st.column_config.NumberColumn(min_value=1, max_value=5000, step=1, default=30),
+                "Type": st.column_config.TextColumn(
+                    help="A room with a type is kept for the lessons that need it. "
+                    "Leave this empty for ordinary rooms.", default="")})
     with middle:
-        st.subheader("Teachers' days off")
+        st.subheader("When teachers are away")
         teachers = st.data_editor(
             draft.teachers, num_rows="dynamic", hide_index=True, width="stretch",
             key=f"teachers-{version}",
-            column_config={"Days off": st.column_config.MultiselectColumn(options=DAY_NAMES[:6])})
+            column_config={
+                "Days off": st.column_config.MultiselectColumn(options=DAY_NAMES[:6]),
+                "Hours off": st.column_config.MultiselectColumn(
+                    options=builder.hour_choices(6, 10),
+                    help="Mon 1 is the first lesson on Monday. Every day 1 is the first lesson of all days.")})
     with right:
         st.subheader("The week")
         a, b = st.columns(2)
@@ -235,7 +245,7 @@ def start_panel(name: str, draft, path, hard: list[str]) -> None:
     result = with_progress(lambda: search(inst, importance, seconds, params, in_use), seconds)
     if not result["timetables"]:
         st.error("No timetable without clashes was found. Try a longer search time, more rooms or "
-                 "fewer days off.")
+                 "fewer days and hours off.")
         return
     st.session_state.result = result | {"name": name, "times": times, "id": time.time()}
     st.session_state.pop("shown", None)
