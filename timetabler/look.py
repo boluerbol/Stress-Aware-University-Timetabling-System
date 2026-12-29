@@ -113,7 +113,7 @@ export default function (component) {
     const dx = 5 / D, dz = 4.4 / S, towers = [];
     for (let d = 0; d < D; d++) for (let l = 0; l < S; l++) {
       const i = d * S + l, x = -2.5 + d * dx, z = -2.2 + l * dz;
-      const goal = data.load ? 0.05 + (2.1 * data.load[d][l]) / peak : 0.16 + 0.13 * Math.sin(t * 1.3 + d * 0.9 + l * 0.7);
+      const goal = data.load ? 0.05 + (1.65 * data.load[d][l]) / peak : 0.16 + 0.13 * Math.sin(t * 1.3 + d * 0.9 + l * 0.7);
       state.height[i] = still ? goal : (state.height[i] ?? 0) + (goal - (state.height[i] ?? 0)) * 0.08;
       towers.push([at(x + dx / 2, 0, z + dz / 2)[2], x + dx * 0.12, z + dz * 0.12, dx * 0.76, dz * 0.76, state.height[i], data.load?.[d][l] === peak]);
     }
