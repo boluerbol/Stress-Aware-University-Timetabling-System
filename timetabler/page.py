@@ -10,6 +10,7 @@ import numpy as np
 import streamlit as st
 
 from . import builder, coach, look
+from .bound import stress_limit
 from .instance import Instance, load_ctt
 from .ranking import Option, generate, make_option, top_options
 from .report import DAY_NAMES
@@ -30,8 +31,8 @@ from .timetable import read_solution
 FOLDERS = [Path(__file__).parent.parent / "data" / name for name in ("college", "itc2007")]
 APPROACHES = {
     "A": "Constraint search",
-    "A+": "Constraint search that aims for calm",
-    "B": "Genetic algorithm",
+    "A+": "Constraint search, then local search",
+    "B": "Genetic algorithm, then local search",
     "current": "Made by the college",
     "you": "Your own moves",
 }
@@ -82,7 +83,21 @@ def search(inst: Instance, importance: int, seconds: float, params: Parameters =
     scorer = Scorer(inst, model, weight)
     if options and in_use is not None and in_use.exists():
         timetables["In use now"] = make_option(scorer, "current", read_solution(in_use, inst))
-    return {"scorer": scorer, "timetables": timetables, "past": [], "moves": {}, "tip": None}
+    return {"scorer": scorer, "timetables": timetables, "past": [], "moves": {}, "tip": None,
+            "limit": stress_limit(inst, model)[0], "rounds": 0}
+
+
+def search_more(result: dict, seconds: float) -> dict:
+    """Continues from the three options. They stay if nothing better turns up."""
+    scorer, weight = result["scorer"], result["scorer"].stress_weight
+    old = [(o.timetable.approach, o.score, o.plan)
+           for name, o in result["timetables"].items() if name.startswith("Option")]
+    rounds = result["rounds"] + 1
+    found = generate(scorer.inst, scorer.model, seconds, rounds, weight, old)
+    options = top_options(scorer.inst, scorer.model, found, stress_weight=weight)
+    others = {n: o for n, o in result["timetables"].items() if not n.startswith("Option")}
+    timetables = {f"Option {i}": o for i, o in enumerate(options, 1)} | others
+    return result | {"timetables": timetables, "rounds": rounds, "tip": None}
 
 
 def with_progress(work, seconds: float) -> dict:
@@ -262,6 +277,8 @@ def badges(option: Option, result: dict) -> list[tuple[str, bool]]:
         ("A free day", value["CampusDays"] < inst.days),
     ]
     earned = [("No clashes", True)]
+    if option.score.stress - result["limit"] < 1e-6:
+        earned.append(("The calmest possible", True))
     for name, reached in goals:
         text = name if reached.all() else f"{name}: {reached.sum()} of {len(reached)} groups"
         earned.append((text, bool(reached.all())))
@@ -386,6 +403,7 @@ def control_room() -> None:
         st.info(f"The rooms cannot seat everyone. A room may be up to {inst.seats_short} seats too small.")
 
     hard = {c.id for c, is_hard in zip(inst.courses, hard_courses(inst)) if is_hard}
+    best_calm = coach.calm(model, result["limit"])
     names = list(timetables)
     # Two in a row keep their shape when "In use now" and "My version" join the three.
     for row in range(0, len(names), 3):
@@ -393,7 +411,7 @@ def control_room() -> None:
             option = timetables[name]
             worst = coach.calm(model, option.score.worst_stress)
             with column.container(border=True, height="stretch", key=f"card-{name}"):
-                st.html(look.medal(name, coach.calm(model, option.score.stress),
+                st.html(look.medal(name, coach.calm(model, option.score.stress), best_calm,
                                    f"{APPROACHES[option.timetable.approach]}. Least calm group: {worst:.0f}",
                                    badges(option, result)))
                 st.download_button(
@@ -403,6 +421,18 @@ def control_room() -> None:
                         inst.days, result["times"]),
                     f"{result['name']}-{name}.xlsx".lower().replace(" ", "-"),
                     key=f"save-{name}", width="stretch", on_click="ignore", icon=":material/download:")
+
+    left, right = st.columns([2, 1], vertical_alignment="center")
+    top = min((o.score.stress, n) for n, o in timetables.items())
+    left.write(
+        f"**{top[1]} is {best_calm - coach.calm(model, top[0]):.1f} calm points below the limit of "
+        f"{best_calm:.0f}.** No timetable for these lessons can pass the limit. It gives every group its "
+        "best week as if it were alone, so the real best is somewhere between the two."
+    )
+    if right.button("Keep improving, 30 s", key="more", width="stretch", icon=":material/rocket_launch:"):
+        st.session_state.result = with_progress(lambda: search_more(result, 30), 30)
+        st.session_state.pop("shown", None)
+        st.rerun()
 
     if (wanted := st.session_state.pop("show", None)) in timetables:
         st.session_state.shown = wanted
@@ -455,7 +485,8 @@ def banner(name: str, draft: builder.Draft | None, path: Path | None) -> None:
             f"Calm level {coach.calm(scorer.model, option.score.stress):.0f}",
             f"{shown}. The height of a tower is the number of groups in class. Amber marks the busiest time. "
             "Drag to turn it.",
-            [(0, "clashes"), (int(option.plan.sum()), "lessons placed"), (len(inst.curricula), "groups")],
+            [(f"{coach.calm(scorer.model, result['limit']):.0f}", "is the limit"), (0, "clashes"),
+             (int(option.plan.sum()), "lessons placed"), (len(inst.curricula), "groups")],
             DAY_NAMES[: inst.days], inst.slots, in_class.reshape(inst.days, inst.slots).tolist())
         return
     if draft:

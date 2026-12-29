@@ -28,9 +28,9 @@ CSS = """
 @media (max-width: 1150px) { .st-key-desk [data-testid="stHorizontalBlock"] { flex-wrap: wrap; }
   .st-key-desk [data-testid="stColumn"] { flex: 1 1 100%; min-width: 100%; } }
 .place { display: flex; align-items: center; gap: 16px; }
-.dial { --p: 0; --c: #4fdcff; position: relative; flex: none; width: 108px; height: 108px; display: grid; place-items: center; }
+.dial { --p: 0; --l: 0; --c: #4fdcff; position: relative; flex: none; width: 108px; height: 108px; display: grid; place-items: center; }
 .dial::before { content: ""; position: absolute; inset: 0; border-radius: 50%;
-  background: conic-gradient(var(--c) calc(var(--p) * 1%), #1b3a4d 0);
+  background: conic-gradient(var(--c) calc(var(--p) * 1%), #ffb547 0 calc(var(--l) * 1%), #1b3a4d 0);
   -webkit-mask: repeating-conic-gradient(#000 0 7deg, transparent 7deg 10deg), radial-gradient(closest-side, transparent 79%, #000 80%);
   -webkit-mask-composite: source-in; mask: repeating-conic-gradient(#000 0 7deg, transparent 7deg 10deg), radial-gradient(closest-side, transparent 79%, #000 80%);
   mask-composite: intersect; }
@@ -321,11 +321,11 @@ def scan(groups: list[str], rows: list[tuple[str, list[float]]]) -> str:
     return f'<div class="scan"><table><thead><tr><th></th>{head}</tr></thead><tbody>{body}</tbody></table></div>'
 
 
-def medal(name: str, calm: float, detail: str, badges: list[tuple[str, bool]]) -> str:
+def medal(name: str, calm: float, limit: float, detail: str, badges: list[tuple[str, bool]]) -> str:
     items = "".join(f'<li class="{"yes" if won else "no"}">{escape(text)}</li>' for text, won in badges)
     return (
-        f'<div class="place"><div class="dial" style="--p:{calm:.0f};--c:{heat(calm)}" role="img" '
-        f'aria-label="Calm level {calm:.0f} of 100"><b>{calm:.0f}</b></div>'
+        f'<div class="place"><div class="dial" style="--p:{calm:.0f};--l:{limit:.0f};--c:{heat(calm)}" role="img" '
+        f'aria-label="Calm level {calm:.0f}, limit {limit:.0f}"><b>{calm:.0f}</b></div>'
         f"<div><h3>{escape(name)}</h3><p>{escape(detail)}</p></div></div>"
         f'<ul class="badges">{items}</ul>'
     )

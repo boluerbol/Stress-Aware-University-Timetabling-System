@@ -72,6 +72,11 @@ def test_tiles_show_the_whole_week_and_only_places_without_a_clash():
     groups = builder.views(option.timetable.placements, inst, set(), str)[0]
     for name, members in inst.curricula.items():
         assert len(groups.weeks[name]) == sum(c.lectures for c in inst.courses if c.id in members)
+    assert all(o.score.stress >= result["limit"] for o in result["timetables"].values())
+    longer = app.search_more(result, 1)
+    assert list(longer["timetables"]) == ["Option 1", "Option 2", "Option 3"] and longer["rounds"] == 1
+    before, after = (min(scorer.cost(o.score) for o in r["timetables"].values()) for r in (result, longer))
+    assert after <= before
     now = coach.calm(scorer.model, option.score.stress)
     for tile in app.tiles(result, option, groups.weeks[name]):
         for place, gain in tile["to"].items():
