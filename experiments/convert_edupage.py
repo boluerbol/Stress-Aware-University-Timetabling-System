@@ -91,13 +91,14 @@ def convert(folder: Path) -> None:
         days_of_teacher[p.teacher].add(p.day)
         if p.room:
             room_size[p.room] = max(room_size[p.room], p.students)
-    teachers_of, taught = {}, []
+    teachers_of, taught, places_of = {}, [], {}
     for (subject, length, teachers, rooms, groups), same in sorted(courses.items()):
         words = re.sub(r"[^A-Za-z0-9]+", " ", subject).title().split()
         name = "".join(words)[:24]
         used[name] += 1
         cid = f"{name}_{used[name]}"
         teachers_of[cid] = teachers
+        places_of[cid] = [(e[0].day, e[0].slot) for e in same]
         taught.append((cid, subject, set(groups), Counter(e[0].day for e in same)))
         students = sum(p.students for p in same[0])
         rows.append(f"{cid} {teachers[0]} {len(same)} {len({e[0].day for e in same})} {students}")
@@ -123,12 +124,21 @@ def convert(folder: Path) -> None:
             elif a != b or len(days) > 1:
                 different_days.append(f"{a} {b}")
 
-    away = [f"{cid} {day} {slot}" for cid, teachers in teachers_of.items()
+    # A booked room is reserved for a fixed time, so it cannot move.
+    pinned = []
+    for (_, length, _, _, groups), (cid, *_) in zip(sorted(courses), taught):
+        if any(classes[c] == "booked" for c in groups):
+            kept = {(d, s + k) for d, s in places_of[cid] for k in range(length)}
+            pinned += [f"{cid} {day} {slot}" for day in range(DAYS) for slot in range(SLOTS)
+                       if (day, slot) not in kept]
+    is_pinned = {line.split()[0] for line in pinned}
+
+    away = [f"{cid} {day} {slot}" for cid, teachers in teachers_of.items() if cid not in is_pinned
             for day in range(DAYS) if any(day not in days_of_teacher[t] for t in teachers)
             for slot in range(SLOTS)]
-    for file, unavailable in (("college.ctt", []), ("college-days.ctt", away)):
+    for file, unavailable in (("college.ctt", pinned), ("college-days.ctt", pinned + away)):
         header = {
-            "Name": "College" if not unavailable else "College-current-teacher-days",
+            "Name": "College" if file == "college.ctt" else "College-current-teacher-days",
             "Courses": len(rows), "Rooms": len(room_size), "Days": DAYS, "Periods_per_day": SLOTS,
             "Curricula": len(members), "Constraints": len(unavailable),
             "Periods_per_lecture": PERIODS_PER_LECTURE,

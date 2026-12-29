@@ -37,6 +37,16 @@ const names = JSON.stringify(Object.fromEntries(
 console.log(lessons); console.log(names);
 ```
 
+## What the page counts
+
+Checked again on 29 December 2026: the timetable had not changed.
+
+| | Names on the page | In our data | Why they differ |
+| --- | --- | --- | --- |
+| Classes | 37 | 35 | "prep school" has no lessons, and "booked" is not a class but reserved rooms |
+| Teachers | 74 | 72 | 2 have no lessons. One of the 72 is the entry "booked", so 71 are people |
+| Rooms | 42 | 36 | 5 are offices, and C007 has no lessons. The 36 are 28 classrooms, 7 labs and the sport hall |
+
 ## What the data shows and what we assumed
 
 | | Shown | What we do |
@@ -49,6 +59,7 @@ console.log(lessons); console.log(names);
 | When teachers are available | no | **Assumed:** only on the days they teach now (`college-days`), or always (`college`) |
 | Days a course should be spread over | no | **Assumed:** as many as now, and a class never has the same subject twice in a day (except in the 2 cases where it has now) |
 | Difficulty of courses | no | **Assumed:** 8 subjects are hard by their names, such as mathematics, physics, chemistry and programming |
+| 3 room bookings | yes | kept at their time |
 | 27 lessons without a time | no place | left out on both sides |
 
 One lecture in the stress model is two periods (80 minutes). **Assumed**, because
@@ -63,8 +74,8 @@ people who made the current timetable may have.
 Every option passed the independent clash checker, and so did the current
 timetable. Runs of 120 seconds on 29 December 2026, with all ten features of
 the stress model, on a 4-core cloud machine, stress weight 2000, teachers only
-on their current days. Lower is better. The first four rows are from before the
-search was improved, the last one is the search the app uses now.
+on their current days. Lower is better. The first four rows are from before the search was improved. The last one is the search the app uses now, repeated
+after the room bookings were fixed to their time. Before that it scored 54.4.
 
 | | Stress | Average class | Worst-off class | Classes calmer / worse than now |
 | --- | --- | --- | --- | --- |
@@ -72,24 +83,24 @@ search was improved, the last one is the search the app uses now.
 | A, not stress-aware | 59.9 | | | |
 | B, genetic | 56.4 | 55.0 | 60.6 | 25 / 9 |
 | A, stress-aware local search | 55.2 | 53.4 | 60.4 | 31 / 3 |
-| **Both together (app)** | **54.4** | **52.8** | **59.4** | **30 / 2** |
+| **Both together (app)** | **54.6** | **52.6** | **60.5** | **29 / 6** |
 | Limit that no timetable can beat | 51.0 | | | |
 
 - The people who made the current timetable did well: it beats approach A
   without the stress score.
-- The app's search is 3.4 points calmer. The scale of the model only runs from
-  44.5 to 64.7, so that is about 17% of the possible range. It is half of the way
+- The app's search is 3.2 points calmer. The scale of the model only runs from
+  44.5 to 64.7, so that is about 16% of the possible range. It is almost half of the way
   from the timetable in use to the limit. The limit ignores teachers, rooms and
   the shared lessons, so nobody knows how much of the rest is possible.
-- It gets there with shorter longest days (3.7 lectures instead of 4.5), fewer
-  lectures in a row (3.5 instead of 4.5) and fewer hard lectures in a row (0.6
-  instead of 0.8 pairs a week). The price is more idle time (0.7 lectures a week
+- It gets there with shorter longest days (3.6 lectures instead of 4.5), fewer
+  lectures in a row (3.3 instead of 4.5) and fewer hard lectures in a row (0.5
+  instead of 0.8 pairs a week). The price is more idle time (0.8 lectures a week 
   instead of 0.2), slightly more hard lectures late in the day (0.9 instead of
-  0.8) and more days with classes (4.5 instead of 4.1).
+  0.8) and more days with classes (4.6 instead of 4.1).
 - With each of 13 changed assumptions it stayed ahead of the current timetable,
-  by 1.8 to 3.8 points. One of them is the first version of the model with five
+  by 1.4 to 3.8 points. One of them is the first version of the model with five
   features.
-- About 95% of the lessons move to another time. This shows what is possible
+- About 93% of the lessons move to another time. This shows what is possible
   when planning a new term, not a small correction of this one.
 
 These are predictions of our model. No student was asked, so they do not prove

@@ -143,4 +143,9 @@ def test_converter_keeps_split_classes_together(tmp_path):
     english = next(c for c in inst.courses if c.id.startswith("English"))
     assert (english.teacher, english.co_teachers, english.fixed_rooms) == ("T01", ("T02",), ("R1", "R2"))
     assert list(inst.curricula) == ["X"] and len(inst.curricula["X"]) == 2
+    # The booked room stays where it is: day 2, slot 1, in both files.
+    for file in ("college.ctt", "college-days.ctt"):
+        inst = load_ctt(tmp_path / file)
+        booked = next(i for i, c in enumerate(inst.courses) if c.students == 0)
+        assert np.flatnonzero(~inst.blocked[booked]).tolist() == [2 * inst.slots]
     assert (tmp_path / "current.sol").read_text().count("\n") == 4
