@@ -71,7 +71,8 @@ The first period starts at 08:30, while the sleep study is about 08:00 classes.
 Lunch is from 12:10 to 13:00, between periods 5 and 6. The model counts it as a
 real break: lessons before and after it are not "in a row", and it is no idle gap.
 A lesson may run across lunch, because 67 of the 364 lessons that are longer than
-one period do so now.
+one period do so now. The author, who knows the college, confirmed this: teachers
+and students sometimes agree to have a lesson at lunchtime and eat after it.
 
 The model does not look at teachers' idle time. The people who made the current
 timetable may have.
