@@ -173,6 +173,13 @@ The coach asks the network "what if this were different?": it sets one feature
 of a week to its best state and reports how many calm points that brings. Its
 best move comes from trying every lesson in every place. It is this project's
 own model, not a chat service, so it is free and no names leave the app.
+"Read aloud" uses the voice of the browser. It prefers one stored on the device;
+where there is none, some browsers send the spoken text (the group name and the
+advice) to their own voice service.
+
+The hologram at the top shows the open timetable: the height of a tower is the
+number of groups in class at that time. The stress scan is a table of all groups
+and all ten reasons, in calm points.
 
 A teacher's own tables become a problem without a file (`builder.py`). Its
 limits: each lesson fills one place, any room with enough seats will do, and

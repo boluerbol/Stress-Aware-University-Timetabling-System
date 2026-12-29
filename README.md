@@ -21,8 +21,9 @@ first results. [docs/AI_USE.md](docs/AI_USE.md) says how AI was used.
    open them from Excel. A ready-made competition problem works too.
 2. **Rules:** ten things that make a week stressful, each with a strength you can
    change.
-3. **Play:** compare the three calmest timetables, drag lessons to other places
-   and see at once what that does, or ask the coach for the best move. Save the
+3. **Control room:** compare the three calmest timetables, drag lessons to other places
+   and see at once what that does, or ask the coach for the best move. The
+   stress scan shows every group at once. Save the
    one you choose in Excel, as seen by groups, teachers and rooms.
 
 ## Run it
@@ -62,7 +63,7 @@ python -m experiments.compare comp01 comp02 --seconds 20 --seeds 2
 | File | What it does |
 | --- | --- |
 | `app.py`, `timetabler/page.py` | the web app |
-| `timetabler/look.py` | its colours, picture and board |
+| `timetabler/look.py` | its colours, hologram and board |
 | `timetabler/builder.py` | a teacher's tables, and Excel files |
 | `timetabler/coach.py` | explains a week and finds better moves |
 | `timetabler/instance.py` | reads a problem file |
