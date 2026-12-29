@@ -5,6 +5,9 @@
 - Claude wrote the first version of the code, the tests, the experiments and
   the documents in this repository, following the author's proposal. Commits
   made by Claude carry a "Co-Authored-By: Claude" line.
+- On 29 December 2026 Claude redesigned the app (board, coach, tables for own
+  lessons) and added five stress features. The author asked for these and gave the
+  examples of what tires students. The strengths are Claude's assumptions.
 - Claude searched for the published studies used in the stress model and read
   them through a tool that summarises web pages. The author still has to check
   the quoted figures against the papers.

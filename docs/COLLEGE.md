@@ -48,7 +48,7 @@ console.log(lessons); console.log(names);
 | Room of a few lessons | missing | **Assumed:** a room will be free |
 | When teachers are available | no | **Assumed:** only on the days they teach now (`college-days`), or always (`college`) |
 | Days a course should be spread over | no | **Assumed:** as many as now, and a class never has the same subject twice in a day (except in the 2 cases where it has now) |
-| Difficulty of courses | no | **Assumed:** 5 or more lectures a week is hard. Few qualify, so this hardly matters here |
+| Difficulty of courses | no | **Assumed:** 8 subjects are hard by their names, such as mathematics, physics, chemistry and programming |
 | 27 lessons without a time | no place | left out on both sides |
 
 One lecture in the stress model is two periods (80 minutes). **Assumed**, because
@@ -61,29 +61,30 @@ people who made the current timetable may have.
 ## Results
 
 Every option passed the independent clash checker, and so did the current
-timetable. Runs of 120 seconds on a 4-core cloud machine, stress weight 2500,
-teachers only on their current days, two random seeds. Lower is better.
+timetable. One run of 120 seconds on 29 December 2026, with all ten features of
+the stress model, on a 4-core cloud machine, stress weight 2000, teachers only
+on their current days. Lower is better.
 
 | | Stress | Average class | Worst-off class | Classes calmer / worse than now |
 | --- | --- | --- | --- | --- |
-| Timetable in use | 54.3 | 53.2 | 57.8 | |
-| A, not stress-aware | 57.0 and 57.1 | | | |
-| B, genetic | 53.4 and 53.7 | 51.6 and 52.1 | 58.7 and 58.5 | 26 / 9 and 20 / 13 |
-| A, stress-aware local search | 52.0 and 51.8 | 50.0 and 50.2 | 57.8 and 56.8 | 29 / 3 and 29 / 2 |
-
-These runs used three populations of B. The program now runs two, plus
-stress-aware A.
+| Timetable in use | 57.8 | 56.5 | 61.6 | |
+| A, not stress-aware | 59.9 | | | |
+| B, genetic | 56.4 | 55.0 | 60.6 | 25 / 9 |
+| A, stress-aware local search | 55.2 | 53.4 | 60.4 | 31 / 3 |
 
 - The people who made the current timetable did well: it beats approach A
-  without the stress score, and approach B improves on it by less than 1 point.
-- Stress-aware A is 2.3 to 2.5 points calmer. The scale of the model only runs
-  from 44.5 to 61.9, so that is about 14% of the possible range.
-- It gets there with shorter longest days (3.7 lectures instead of 4.5) and
-  fewer first or last periods (2.9 instead of 3.5). The price is more idle time
-  (0.7 to 0.9 lectures a week instead of 0.2) and more days with classes (4.5 or
-  4.6 instead of 4.1).
-- With each of the 7 changed assumptions, stress-aware A stayed ahead of the
-  current timetable. B did not: it falls behind if long days do not matter.
+  without the stress score.
+- Stress-aware A is 2.6 points calmer. The scale of the model only runs from
+  44.5 to 64.7, so that is about 13% of the possible range.
+- It gets there with shorter longest days (3.8 lectures instead of 4.5), fewer
+  lectures in a row (3.5 instead of 4.5) and fewer hard lectures in a row (0.6
+  instead of 0.8 pairs a week). The price is more idle time (1.0 lectures a week
+  instead of 0.2), slightly more hard lectures late in the day (1.0 instead of
+  0.8) and more days with classes (4.5 instead of 4.1).
+- With each of 13 changed assumptions, stress-aware A stayed ahead of the
+  current timetable, by 1.2 to 3.2 points. One of them is the first version of
+  the model with five features. Two runs on 24 December, which aimed at that
+  version, gave a similar result.
 - About 95% of the lessons move to another time. This shows what is possible
   when planning a new term, not a small correction of this one.
 

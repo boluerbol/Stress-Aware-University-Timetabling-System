@@ -8,11 +8,11 @@ charge. You need to be an administrator of the repository.
 3. Choose this repository, branch `main` and file `app.py`.
 4. Under **Advanced settings**, choose Python 3.12.
 5. Optional: enter a name for the address under **App URL**.
-6. Deploy, wait for the page to open and press Generate once to test it.
+6. Deploy, wait for the page to open and press Create my timetable once to test it.
 
 Good to know:
 
-- Anyone with the link can use the app. It offers only the benchmark problems,
+- Anyone with the link can use the app. It offers a table for own lessons and the benchmark problems,
   because `data/college/` is not on GitHub.
 - Every change pushed to `main` updates the online app.
 - The app sleeps after 12 hours without visitors. Anyone can wake it with one

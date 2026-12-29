@@ -13,9 +13,21 @@ person makes the final choice.
 college uses. [docs/DESIGN.md](docs/DESIGN.md) explains how it works, what is assumed, and the
 first results. [docs/AI_USE.md](docs/AI_USE.md) says how AI was used.
 
+![A group's week as a board, with the coach beside it](docs/app.png)
+
+## What the app does
+
+1. **Lessons:** type your lessons, teachers, rooms and days off into tables, or
+   open them from Excel. A ready-made competition problem works too.
+2. **Rules:** ten things that make a week stressful, each with a strength you can
+   change.
+3. **Play:** compare the three calmest timetables, drag lessons to other places
+   and see at once what that does, or ask the coach for the best move. Save the
+   one you choose in Excel, as seen by groups, teachers and rooms.
+
 ## Run it
 
-You need Python 3.10 or newer from [python.org](https://www.python.org/downloads/).
+You need Python 3.11 or newer from [python.org](https://www.python.org/downloads/).
 
 **On Windows:** double-click `run_app.bat`. The first start installs what the app
 needs into a `.venv` folder here, which takes a few minutes. The app then opens
@@ -50,6 +62,9 @@ python -m experiments.compare comp01 comp02 --seconds 20 --seeds 2
 | File | What it does |
 | --- | --- |
 | `app.py`, `timetabler/page.py` | the web app |
+| `timetabler/look.py` | its colours, picture and board |
+| `timetabler/builder.py` | a teacher's tables, and Excel files |
+| `timetabler/coach.py` | explains a week and finds better moves |
 | `timetabler/instance.py` | reads a problem file |
 | `timetabler/csp.py` | constraint solver |
 | `timetabler/approach_a.py` | restarts and local search |

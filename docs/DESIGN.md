@@ -61,7 +61,7 @@ proposal and is always labelled, so that the comparison of A and B stays clear.
 
 ## The Bayesian network
 
-Five features of a group's week, all read from the timetable, lead to a hidden
+Ten features of a group's week, all read from the timetable, lead to a hidden
 node "overload", which leads to stress (low, moderate, high).
 
 | Feature | States |
@@ -71,8 +71,23 @@ node "overload", which leads to stress (low, moderate, high).
 | Lectures in the first or last slot, per week | up to 2, 3-5, 6 or more |
 | Days on campus | up to 3, 4, 5 or more |
 | Hard lectures back to back, per week | none, 1-2, 3 or more |
+| Biggest gap in one day | up to 1, 2, 3 or more |
+| Hard lectures on one day | up to 1, 2, 3 or more |
+| Lectures in a row without a break | up to 2, 3, 4 or more |
+| Hard lectures in the last third of the day, per week | none, 1-2, 3 or more |
+| Days with a single lecture | none, 1, 2 or more |
 
-**Noisy-OR.** Three states for five features give 243 combinations, far too many
+The proposal had the first five. The author asked for more weight on hard
+subjects in a row and on big gaps, and for other patterns that any student would
+call tiring. So hard pairs now count more, and the last five rows were added on
+29 December 2026.
+
+**Hard subjects** are found by name: mathematics, statistics and physics (the
+author's examples), and similar ones such as chemistry and programming. A person
+can change the list in the app. Competition problems have codes instead of names,
+so there a course with 5 or more lectures a week counts as hard.
+
+**Noisy-OR.** Three states for ten features give 59,049 combinations, far too many
 to set one by one. Instead each bad feature is a separate chance of overload,
 and a student stays fine only if all of them fail.
 
@@ -81,9 +96,10 @@ only the tables that mention an unknown node, then summing that node out. Tests
 compare it with the slow, obvious method of adding up every combination.
 
 **Score.** P(high) + half of P(moderate), from 0 to 100. With our numbers the
-calmest possible week scores 44.5 and the worst 61.9, so a difference of a
+calmest possible week scores 44.5 and the worst 64.7, so a difference of a
 few points is not small. A timetable's score is 75% the average group and 25%
 the worst-off group, so that one group cannot be sacrificed for the others.
+The app shows this as **calm**: 100 is the best possible week and 0 the worst.
 
 ### Which numbers are real
 
@@ -104,8 +120,9 @@ These are our assumptions:
   features is as common as short nights are normally.
 - Many first or last slots act like 08:00 classes. The study covers early
   classes only. Late ones are our addition.
-- The effects of long days, idle gaps, campus days and hard pairs.
-- A course with 5 or more lectures a week is hard. ITC-2007 has no ratings.
+- The effects of all features except early lectures, and where their limits lie.
+  Ten sliders in the app make each effect weaker or stronger.
+- Which subjects are hard. ITC-2007 has no ratings.
 
 The studies show that things occur together, not that one causes the other.
 
@@ -146,6 +163,21 @@ believes, and the counting is repeated until it settles. This is called
 expectation-maximisation. It is tested on made-up data from a known network,
 which shows that the code works and says nothing about real students.
 
+## The app: board and coach
+
+The board shows one group, teacher or room. When a lesson is picked up, every
+place without a clash shows how the calm of the whole timetable would change.
+Each move passes the independent clash checker before it is shown.
+
+The coach asks the network "what if this were different?": it sets one feature
+of a week to its best state and reports how many calm points that brings. Its
+best move comes from trying every lesson in every place. It is this project's
+own model, not a chat service, so it is free and no names leave the app.
+
+A teacher's own tables become a problem without a file (`builder.py`). Its
+limits: each lesson fills one place, any room with enough seats will do, and
+teachers can have days off but not single free hours.
+
 ## Evaluation without a survey
 
 | Question | Test |
@@ -162,11 +194,10 @@ feel. That needs data with both timetables and stress.
 
 ## First results
 
-24 December 2026, on a 4-core cloud machine, not the laptop. Small runs, so
-treat them as a first look. All of them were repeated after the solver learned
-to handle long lessons.
+On a 4-core cloud machine, not the laptop. Small runs, so treat them as a first
+look.
 
-**Solver techniques** (4 runs of up to 3 seconds, comp01, comp02, comp05, comp11):
+**Solver techniques** (24 December 2026, 4 runs of up to 3 seconds, comp01, comp02, comp05, comp11):
 
 - Plain backtracking solved only comp11.
 - With most-constrained-first ordering alone, 15 of 16 runs succeeded.
@@ -176,34 +207,33 @@ to handle long lessons.
   ordering, a lecture with one option left is placed next anyway, so forward
   checking already does AC-3's work.
 
-**Approaches** (15 seconds, average of 2 runs, lower is better):
+**Approaches** (29 December 2026, with all ten features, 15 seconds, average of
+2 runs, lower is better):
 
 | Problem | A not ranked | A ranked | A stress-aware | B genetic |
 | --- | --- | --- | --- | --- |
-| comp01 stress | 58.8 | 58.1 | 56.6 | 57.3 |
-| comp02 stress | 56.0 | 56.0 | 54.7 | 55.0 |
-| comp03 stress | 54.8 | 54.7 | 53.4 | 53.5 |
-| comp05 stress | 54.3 | 54.3 | 54.2 | 53.7 |
-| comp11 stress | 59.9 | 59.4 | 56.6 | 58.5 |
-| comp01 penalty | 6 | 7 | 4 | 10 |
-| comp02 penalty | 188 | 188 | 107 | 178 |
-| comp03 penalty | 188 | 188 | 120 | 175 |
-| comp05 penalty | 688 | 688 | 652 | 480 |
-| comp11 penalty | 0 | 0 | 0 | 0 |
+| comp01 stress | 62.1 | 61.6 | 60.6 | 60.9 |
+| comp02 stress | 58.1 | 58.1 | 57.3 | 57.8 |
+| comp03 stress | 57.3 | 57.3 | 56.1 | 56.4 |
+| comp05 stress | 56.7 | 56.7 | 56.5 | 55.8 |
+| comp11 stress | 63.0 | 62.7 | 60.6 | 61.5 |
+| comp01 penalty | 4 | 6 | 4 | 10 |
+| comp02 penalty | 176 | 176 | 94 | 180 |
+| comp03 penalty | 174 | 174 | 126 | 186 |
+| comp05 penalty | 690 | 690 | 631 | 462 |
+| comp11 penalty | 0 | 0 | 0 | 1 |
 
 "A not ranked" is A's timetable with the lowest penalty. "A ranked" picks from the
 same timetables by the balance of stress and penalty used in approach B.
 
-- B finds calmer timetables than A on all five problems. Its penalty is higher
-  on comp01 only.
-- Ranking alone made little difference: 0 to 0.7 points.
+- B finds calmer timetables than A on all five problems, by 0.3 to 1.5 points.
+- Ranking alone made little difference: 0 to 0.5 points.
 - Adding the stress score to A's local search (the stretch goal) beats B on
   four of the five. It spends its time on 3 timetables and plain A on up to 50, so
   part of its lower penalty comes from that.
-- The gains against A not ranked are modest: 0.5 to 1.5 points for B, and 0.1
-  to 3.3 for stress-aware A.
-- B stayed ahead of A in 34 of 35 checks with changed assumptions. The
-  exception is comp05 when idle gaps do not matter.
+- B stayed ahead of A in all 65 checks with changed assumptions, also with only
+  the five features of the first version.
+- Scores from before 29 December are not comparable, because the scale changed.
 
 ## Next
 
