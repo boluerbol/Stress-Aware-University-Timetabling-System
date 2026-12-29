@@ -32,6 +32,7 @@ APPROACHES = {
     "A": "Constraint search",
     "A+": "Constraint search, then local search",
     "B": "Genetic algorithm, then local search",
+    "improved": "Local search from the timetable in use",
     "current": "Made by the college",
     "you": "Your own moves",
 }
@@ -71,16 +72,18 @@ def search_lock() -> threading.Lock:
 
 
 def search(inst: Instance, importance: int, seconds: float, params: Parameters = Parameters(),
-           in_use: Path | None = None) -> dict:
-    """Runs both approaches. Everything the control room needs comes back in one dictionary."""
+           in_use: Path | None = None, improve: bool = False) -> dict:
+    """Runs both approaches, or improves the timetable in use. Returns all the control room needs."""
     model = WeekModel.of(inst, params)
     weight = 100.0 * importance  # the score runs from 0 to 1 inside the program
-    candidates = generate(inst, model, seconds, stress_weight=weight)
+    scorer = Scorer(inst, model, weight)
+    current = read_solution(in_use, inst) if in_use is not None and in_use.exists() else None
+    start = [("improved", scorer.score(current), current)] if improve and current is not None else []
+    candidates = generate(inst, model, seconds, stress_weight=weight, start=start)
     options = top_options(inst, model, candidates, stress_weight=weight)
     timetables = {f"Option {i}": o for i, o in enumerate(options, 1)}
-    scorer = Scorer(inst, model, weight)
-    if options and in_use is not None and in_use.exists():
-        timetables["In use now"] = make_option(scorer, "current", read_solution(in_use, inst))
+    if options and current is not None:
+        timetables["In use now"] = make_option(scorer, "current", current)
     return {"scorer": scorer, "timetables": timetables, "past": [], "moves": {}, "tip": None,
             "limit": stress_limit(inst, model)[0], "rounds": 0}
 
@@ -258,6 +261,10 @@ def start_panel(name: str, draft, path, hard: list[str], times: list[str]) -> No
         help="The other goals are the competition's own: spread each course over the week, "
         "no lonely lessons, enough seats. At 0 the search ignores stress.",
     )
+    improve = real and left.toggle(
+        "Start from the timetable in use", True, key="improve",
+        help="The search improves the timetable you have. Switch it off to let both approaches start from nothing.",
+    )
     home = left.slider(
         "Importance of going home early", 0, 20, 10, key="home",
         help="Late days cost points, and the last slots cost the most. This is a wish, not a stress measurement.",
@@ -281,7 +288,7 @@ def start_panel(name: str, draft, path, hard: list[str], times: list[str]) -> No
     inst.home_early, inst.short_gaps = home, gaps
     params = with_strengths({f: STRENGTHS[st.session_state.get(f"rule-{f}", "Usual")] for f in FEATURES})
     seconds = SPEEDS[speed]
-    result = with_progress(lambda: search(inst, importance, seconds, params, in_use), seconds)
+    result = with_progress(lambda: search(inst, importance, seconds, params, in_use, improve), seconds)
     if not result["timetables"]:
         st.error("No timetable without clashes was found. Try a longer search time, more rooms or "
                  "fewer days and hours off.")

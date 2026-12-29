@@ -3,7 +3,7 @@
     python -m experiments.college FOLDER --seconds 60
 
 FOLDER is the output of experiments.convert_edupage. Both approaches start from
-nothing: they never see the current timetable.
+nothing: they never see the current timetable, unless --from-current is given.
 """
 
 import argparse
@@ -43,6 +43,7 @@ def main() -> None:
     parser.add_argument("--stress-weight", type=float, default=STRESS_WEIGHT)
     parser.add_argument("--home", type=float, default=10, help="importance of days that end early")
     parser.add_argument("--gaps", type=float, default=10, help="importance of short gaps")
+    parser.add_argument("--from-current", action="store_true", help="improve the timetable in use")
     parser.add_argument("--stress-aware-a", action="store_true",
                         help="run only approach A with stress in its local search")
     args = parser.parse_args()
@@ -58,8 +59,9 @@ def main() -> None:
                     for i in range(3)]
             candidates = [("A", score, plan) for run in runs for score, plan in run.result()]
     else:
-        candidates = generate(inst, model, args.seconds, args.seed, stress_weight=args.stress_weight)
-    for name in ("A", "A+", "B"):
+        start = [("improved", current.score, current.plan)] if args.from_current else []
+        candidates = generate(inst, model, args.seconds, args.seed, stress_weight=args.stress_weight, start=start)
+    for name in ("A", "A+", "B", "improved"):
         found = [c for c in candidates if c[0] == name]
         if found:
             best = min(found, key=lambda c: scorer.cost(c[1]))[1]

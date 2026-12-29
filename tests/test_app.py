@@ -100,6 +100,17 @@ def test_long_lessons_and_the_timetable_in_use(tmp_path):
     assert lengths["A"] == 2 and lengths["B"] == 3
 
 
+def test_improving_the_timetable_in_use(tmp_path):
+    problem, current = tmp_path / "long.ctt", tmp_path / "current.sol"
+    problem.write_text(PROBLEM)
+    plan = app.search(load_ctt(problem), importance=0, seconds=1)["timetables"]["Option 1"]
+    current.write_text("\n".join(f"{p.course} {p.room or '-'} {p.day} {p.slot}" for p in plan.timetable.placements))
+    result = app.search(load_ctt(problem), importance=5, seconds=1, in_use=current, improve=True)
+    scorer, tables = result["scorer"], result["timetables"]
+    assert tables["Option 1"].timetable.approach == "improved"
+    assert scorer.cost(tables["Option 1"].score) <= scorer.cost(tables["In use now"].score)
+
+
 def test_ready_made_problems_get_clock_times():
     page = AppTest.from_file(APP, default_timeout=60).run()
     page.segmented_control(key="source").set_value("A ready-made problem").run()

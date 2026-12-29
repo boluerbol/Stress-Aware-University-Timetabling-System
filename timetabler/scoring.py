@@ -40,7 +40,7 @@ class Scorer:
 
     Comfort holds two wishes that the stress model does not know:
 
-    going home early   for every group, the mean over the days of (last slot / slots) to the power of 5.
+    going home early   for every group, the mean over the days of (last slot / slots) to the power of 8.
                        So one very late day costs more than two that end a little later.
     short gaps         for every group and every teacher, gap x (1 + gap) / 4 per day, where
                        gap is the free time between their lessons, counted in lectures.
@@ -70,7 +70,7 @@ class Scorer:
         self.ends = np.array([f"{p:b}"[::-1].rfind("1") + 1 for p in patterns])  # slots until the last lesson
         gap = model.gaps / inst.periods_per_lecture
         waiting = WAIT * inst.short_gaps * gap * (1 + gap) / 4
-        late = LATE * inst.home_early * (self.ends / inst.slots) ** 5 / inst.days
+        late = LATE * inst.home_early * (self.ends / inst.slots) ** 8 / inst.days
         # Cost of one day, for a group and for a teacher.
         self.comfort = np.stack([(waiting + late) / self.groups, waiting / max(1, len(self.teachers))])
 
