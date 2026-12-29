@@ -44,8 +44,11 @@ class Working:
     def _unseated(self, plan, period) -> int:
         if self.inst.rooms_fixed:
             return 0
-        sizes = np.sort(self.inst.sizes[plan[:, period]])[::-1][: len(self.inst.rooms)]
-        return int(np.maximum(sizes - self.inst.capacities[: len(sizes)], 0).sum())
+        total = 0
+        for courses, capacities in self.inst.room_sets:
+            sizes = np.sort(self.inst.sizes[courses][plan[courses, period]])[::-1][: len(capacities)]
+            total += int(np.maximum(sizes - capacities[: len(sizes)], 0).sum())
+        return total
 
     def _cost(self, stress, isolated, missing, unseated) -> float:
         together = (1 - WORST_SHARE) * stress.mean() + WORST_SHARE * stress.max()

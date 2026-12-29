@@ -28,12 +28,14 @@ class Course:
     length: int = 1  # periods that one lesson fills
     co_teachers: tuple[str, ...] = ()
     fixed_rooms: tuple[str, ...] = ()
+    room_kind: str = ""  # such as "Computers"; empty for an ordinary room
 
 
 @dataclass(frozen=True)
 class Room:
     id: str
     capacity: int
+    kind: str = ""  # a special room is kept for the lessons that need its kind
 
 
 @dataclass
@@ -60,6 +62,8 @@ class Instance:
     rooms_fixed: bool = field(init=False)  # rooms are given for the whole problem
     sizes: np.ndarray = field(init=False)
     capacities: np.ndarray = field(init=False)  # largest room first
+    room_kinds: list[str] = field(init=False)  # in the order of `capacities`
+    room_sets: list[tuple] = field(init=False)  # per kind: its courses, and its capacities
     seats_needed: np.ndarray = field(init=False)  # smallest room size allowed
     seats_short: int = field(init=False)  # 0 unless the rooms cannot suffice
 
@@ -102,7 +106,18 @@ class Instance:
             self.blocked[c, np.arange(self.periods) % self.slots + length > self.slots] = True
 
         self.sizes = np.array([c.students for c in self.courses])
-        self.capacities = np.sort([r.capacity for r in self.rooms])[::-1]
+        by_size = sorted(self.rooms, key=lambda r: -r.capacity)
+        self.capacities = np.array([r.capacity for r in by_size])
+        self.room_kinds = [r.kind for r in by_size]
+        self.room_sets = [(slice(None), self.capacities)]
+        if any(self.room_kinds) or any(c.room_kind for c in self.courses):
+            self.room_sets = [
+                (np.array([i for i, c in enumerate(self.courses) if c.room_kind == kind]),
+                 np.array([r.capacity for r in by_size if r.kind == kind], dtype=int))
+                for kind in sorted({c.room_kind for c in self.courses})
+            ]
+            if not self.rooms_fixed and any(len(rooms) == 0 for _, rooms in self.room_sets):
+                raise ValueError("A lesson needs a kind of room that does not exist")
 
         if self.rooms_fixed:
             self.seats_short, self.seats_needed = 0, np.zeros(n, dtype=int)
@@ -134,9 +149,10 @@ class Instance:
         """Do the lectures fit by count, if rooms may be `short` seats too small?"""
         lectures = np.array([c.lectures for c in self.courses])
         return all(
-            lectures[self.sizes - short > size].sum()
-            <= self.periods * (self.capacities > size).sum()
-            for size in [0, *self.capacities]
+            lectures[courses][self.sizes[courses] - short > size].sum()
+            <= self.periods * (capacities > size).sum()
+            for courses, capacities in self.room_sets
+            for size in [0, *capacities]
         )
 
     @property

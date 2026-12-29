@@ -64,10 +64,13 @@ class Scorer:
         """For each period, how many lectures cannot get a large enough room."""
         if self.inst.rooms_fixed:  # a room used twice counts as a clash instead
             return np.zeros(self.inst.periods, dtype=int)
-        needed = np.sort(plan * self.inst.seats_needed[:, None], axis=0)[::-1]
-        rooms = self.inst.capacities[: len(needed), None]
-        short = (needed[: len(rooms)] > rooms).sum(axis=0)
-        return short + np.maximum(plan.sum(axis=0) - len(self.inst.rooms), 0)
+        problems = np.zeros(plan.shape[1], dtype=int)
+        for courses, capacities in self.inst.room_sets:  # each kind of room on its own
+            needed = np.sort(plan[courses] * self.inst.seats_needed[courses][:, None], axis=0)[::-1]
+            rooms = capacities[: len(needed), None]
+            problems += (needed[: len(rooms)] > rooms).sum(axis=0)
+            problems += np.maximum(plan[courses].sum(axis=0) - len(capacities), 0)
+        return problems
 
     def violations_if_placed(self, plan: np.ndarray, c: int) -> np.ndarray:
         """For each period, the hard rules broken by a lecture of c starting there."""
@@ -144,9 +147,10 @@ class Scorer:
         days_used = plan.reshape(len(plan), inst.days, inst.slots).any(axis=2).sum(axis=1)
         unseated = 0
         if not inst.rooms_fixed:
-            sizes = np.sort(plan * inst.sizes[:, None], axis=0)[::-1]
-            rooms = inst.capacities[: len(sizes), None]
-            unseated = np.maximum(sizes[: len(rooms)] - rooms, 0).sum()
+            for courses, capacities in inst.room_sets:
+                sizes = np.sort(plan[courses] * inst.sizes[courses][:, None], axis=0)[::-1]
+                rooms = capacities[: len(sizes), None]
+                unseated += np.maximum(sizes[: len(rooms)] - rooms, 0).sum()
         penalty = (
             2 * self.isolated[busy].sum()
             + 5 * np.maximum(self.min_days - days_used, 0).sum()

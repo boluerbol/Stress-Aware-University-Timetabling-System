@@ -57,9 +57,11 @@ def prove(scorer: Scorer, params: Parameters, seconds: float, hint: np.ndarray |
     for p in periods:
         for t in {c.teacher for c in inst.courses}:
             m.add_at_most_one(x[c, p] for c in courses if inst.courses[c].teacher == t)
-        for size in {0, *map(int, inst.capacities)}:  # lessons that need more than `size` seats
-            many = [x[c, p] for c in courses if inst.seats_needed[c] > size or size == 0]
-            m.add(sum(many) <= sum(1 for k in inst.capacities if k > size or size == 0))
+        for rows, capacities in inst.room_sets:
+            for size in {0, *map(int, capacities)}:  # lessons that need more than `size` seats
+                many = [x[c, p] for c in np.arange(len(courses))[rows]
+                        if inst.seats_needed[c] > size or size == 0]
+                m.add(sum(many) <= sum(1 for k in capacities if k > size or size == 0))
 
     penalty = []
     for c in courses:

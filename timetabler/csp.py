@@ -9,7 +9,7 @@ Longer lessons: the period is the one where the lesson starts, and "different
 periods" means that the lessons do not overlap. When the rooms are given, sharing
 a room is one more clash, and only the period is left to choose.
 
-Room size and teacher absence concern one lecture only, so they are applied
+Room size, special rooms and teacher absence concern one lecture only, so they are applied
 once, when the domains are built.
 
 A domain is stored as the bits of one integer: bit (period * rooms + room) is 1
@@ -91,6 +91,8 @@ class CSP:
 
         # Rooms are numbered from largest to smallest.
         fits = inst.capacities[None, : self.rooms] >= inst.seats_needed[:, None]
+        if not inst.rooms_fixed:
+            fits &= np.array([[k.room_kind == kind for kind in inst.room_kinds] for k in inst.courses])
         self.start = []
         for c in self.course_of:
             room_bits = sum(1 << r for r in range(self.rooms) if fits[c, r])

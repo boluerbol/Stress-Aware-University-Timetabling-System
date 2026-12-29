@@ -32,7 +32,7 @@ def assign_rooms(inst: Instance, plan: np.ndarray) -> list[Placement]:
     """Give every lecture in a course x period table a room.
 
     Largest class first, into its usual room if that is free and big enough,
-    otherwise into the smallest room that fits. A class too big for every free
+    otherwise into the smallest room that fits. Only rooms of the kind it needs count. A class too big for every free
     room gets the largest one left. This leaves the fewest students unseated.
     """
     usual: dict[int, Counter] = defaultdict(Counter)
@@ -46,13 +46,14 @@ def assign_rooms(inst: Instance, plan: np.ndarray) -> list[Placement]:
     for period in range(inst.periods):
         free = sorted(inst.rooms, key=lambda r: r.capacity)
         for c in sorted(np.flatnonzero(plan[:, period]), key=lambda c: -inst.sizes[c]):
-            if not free:
+            usable = [r for r in free if r.kind == inst.courses[c].room_kind]
+            if not usable:
                 raise ValueError(f"More lectures than rooms in period {period}")
-            fitting = [r for r in free if r.capacity >= inst.sizes[c]]
+            fitting = [r for r in usable if r.capacity >= inst.sizes[c]]
             if fitting:
                 room = max(fitting, key=lambda r: (usual[c][r.id], -r.capacity))
             else:
-                room = free[-1]  # the checker reports it if this is not allowed
+                room = usable[-1]  # the checker reports it if this is not allowed
             free.remove(room)
             usual[c][room.id] += 1
             day, slot = divmod(period, inst.slots)
@@ -75,6 +76,7 @@ def find_clashes(tt: Timetable) -> list[str]:
     inst = tt.instance
     course = {c.id: c for c in inst.courses}
     rooms = {r.id: r.capacity for r in inst.rooms}
+    kind_of = {r.id: r.kind for r in inst.rooms}
     if inst.rooms_fixed:
         rooms = {" + ".join(c.fixed_rooms): float("inf") for c in inst.courses}
     problems = []
@@ -97,6 +99,8 @@ def find_clashes(tt: Timetable) -> list[str]:
             problems.append(f"{p.course} is placed when its teacher is unavailable")
         if inst.rooms_fixed and p.room != " + ".join(course[p.course].fixed_rooms):
             problems.append(f"{p.course} is not in its own room")
+        if not inst.rooms_fixed and kind_of[p.room] != course[p.course].room_kind:
+            problems.append(f"{p.course} is in room {p.room}, which is of another kind")
         if rooms[p.room] + inst.seats_short < course[p.course].students:
             problems.append(f"Room {p.room} is too small for {p.course}")
         for slot in during:
