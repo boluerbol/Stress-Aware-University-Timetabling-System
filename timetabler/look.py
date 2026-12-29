@@ -169,7 +169,8 @@ button:hover { border-color: #4fdcff; color: #4fdcff; } button:focus-visible { o
 
 BOARD_CSS = """
 .wrap { overflow-x: auto; padding-bottom: 8px; font-family: var(--st-font); color: #dcf1fa; }
-.board { display: grid; gap: 5px; min-width: 740px; }
+.board { display: grid; gap: 5px; min-width: 620px; }
+@media (max-width: 700px) { .board { min-width: 740px; } }
 .head, .time { text-align: center; padding: 6px 2px; }
 .head { font: 600 17px "Exo 2", sans-serif; color: #4fdcff; }
 .time { align-self: center; font-size: 13px; font-weight: 500; white-space: nowrap; color: #a9c9d8; }
