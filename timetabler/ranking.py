@@ -17,9 +17,13 @@ from .timetable import Timetable, assign_rooms, find_clashes, itc_penalties
 
 STRESS_WEIGHT = 500.0  # default: 1 point of stress (of 100) is worth 5 penalty points
 MIN_DIFFERENCE = 0.15  # share of lectures that must differ between two options
-FIRST = 0.4  # share of the time for both approaches on their own
+FIRST = 0.4  # share of the time for both approaches on their own (less for small problems)
 # Share of the time that is left, how many timetables to continue from, how freely to accept worse ones.
 ROUNDS = [(0.6, 4, 1.5), (0.4, 2, 1.0)]
+# With few lectures a round soon gets stuck, so several short ones find more.
+SMALL = 100
+SMALL_FIRST = 0.3
+SMALL_ROUNDS = [(0.25, 4, 2.5), (0.25, 4, 1.5), (0.25, 4, 1.5), (0.25, 2, 1.0)]
 
 
 @dataclass
@@ -89,22 +93,24 @@ def generate(inst: Instance, model: WeekModel, seconds: float, seed: int = 0,
     """Candidates as (approach, score, plan). Every run gets its own CPU core.
 
     First both approaches search on their own, A with the stress score in its
-    local search ("A+", the stretch goal of the proposal). Then come two rounds in
+    local search ("A+", the stretch goal of the proposal). Then come rounds in
     which local search continues from the best timetables found by anyone. The last
     round puts every core on the best two. With `start`, earlier candidates, the
-    search goes on from those and spends all its time on the two rounds.
+    search goes on from those and spends all its time on the rounds.
     """
     workers = cores()
+    small = sum(c.lectures for c in inst.courses) < SMALL
+    first, rounds = (SMALL_FIRST, SMALL_ROUNDS) if small else (FIRST, ROUNDS)
     solvers = [("A+" if stress_weight else "A", approach_a.solve, {"count": 1}), ("B", approach_b.solve, {})]
     # "spawn" is what Windows does. Using it everywhere avoids surprises there.
     with one_thread_each(), ProcessPoolExecutor(workers, mp_context=get_context("spawn")) as pool:
         jobs = [(solvers[i % 2], 1000 * seed + i) for i in range(0 if start else workers)]
-        runs = [(name, pool.submit(_run, solve, inst, model, stress_weight, FIRST * seconds, s, options))
+        runs = [(name, pool.submit(_run, solve, inst, model, stress_weight, first * seconds, s, options))
                 for (name, solve, options), s in jobs]
         found = [*start, *((name, score, plan) for name, run in runs for score, plan in run.result())]
-        left = seconds if start else (1 - FIRST) * seconds
+        left = seconds if start else (1 - first) * seconds
         cost = Scorer(inst, model, stress_weight).cost
-        for turn, (share, starts, heat) in enumerate(ROUNDS, 1):
+        for turn, (share, starts, heat) in enumerate(rounds, 1):
             best: list[tuple] = []
             for c in sorted(found, key=lambda c: cost(c[1])):
                 if len(best) < starts and all(difference(c[2], b[2]) >= MIN_DIFFERENCE for b in best):
