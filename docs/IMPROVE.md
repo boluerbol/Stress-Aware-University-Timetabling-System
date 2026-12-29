@@ -1,7 +1,7 @@
 # What to improve next
 
 Written on 29 December 2026. The most useful things come first. Teachers' free
-hours and special rooms were on this list and are done.
+hours, special rooms and teachers' gaps were on this list and are done.
 
 ## The project's weak point: real students
 
@@ -14,12 +14,15 @@ hours and special rooms were on this list and are done.
 
 ## The timetable
 
-3. **Teachers' stress.** The score looks at students only. Long gaps and long
-   days are hard on teachers too.
+3. **Teachers' stress.** Teachers' gaps now count in the search, but their late
+   and long days do not, and teachers have no stress score.
 4. **Locked lessons.** A teacher should be able to fix one lesson in place and
    search again around it.
 5. **Lunch break.** A break between two slots counts as rest, but nothing
    keeps a lesson from running across it, as many do at the college now.
+
+- **Start from the timetable in use.** The search starts from nothing. For a real
+  college it could begin with the timetable it has, and move fewer lessons.
 
 ## The search
 

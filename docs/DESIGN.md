@@ -45,6 +45,27 @@ that a step touches are scored again. The search uses simulated annealing: it so
 and less often, so that it does not get stuck. In the plain version of A stress plays
 no part until the final ranking. Up to 50 timetables are ranked, by the cost formula below.
 
+Real lessons have different lengths and cannot simply swap places. There, most steps
+make room instead: one lesson goes anywhere, and every lesson in its way gets the best
+free place. If one of them finds none, nothing changes. This found clearly better
+timetables for the college in the same time.
+
+## Two wishes beside calm
+
+A person can also ask for an early end of the day and for short gaps, each with an
+importance from 0 to 20. Both approaches then add this to the cost:
+
+- **Going home early:** for each class, importance × 500 × the average over the week
+  of (last slot / slots in a day)⁵. The high power makes the last slots expensive, so
+  one very late day costs more than two that end a little later.
+- **Short gaps:** for each class and each teacher, importance × 100 × gap × (1 + gap) / 4
+  for every day, where the gap is counted in lectures. One long wait costs more than
+  two short ones.
+
+The author asked for the first one after looking at a timetable for their college.
+The formulas and numbers are our choice, tuned on that college, and **not measured**.
+They do not change the stress score. The benchmark results below are without them.
+
 ## Approach B: genetic algorithm
 
 A group of 24 timetables from A's constraint solver evolves. Two good ones are

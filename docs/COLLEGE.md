@@ -74,12 +74,45 @@ A lesson may run across lunch, because 67 of the 364 lessons that are longer tha
 one period do so now. The author, who knows the college, confirmed this: teachers
 and students sometimes agree to have a lesson at lunchtime and eat after it.
 
-The model does not look at teachers' idle time. The people who made the current
-timetable may have.
+The stress model looks at students only. Late days and teachers' gaps are separate
+goals of the search, see below.
 
 ## Results
 
-Every option passed the independent clash checker, and so did the current
+The author, who teaches at the college, looked at the first timetables and found
+them worse than the one in use. They were right. The search looked only at the
+stress score, so groups stayed late and teachers waited between lessons. The author
+asked that students go home early. Now the search has three goals: a calm week, an
+early end of the day, and short gaps for groups and teachers. The last two are
+**wishes, not measurements**. [DESIGN.md](DESIGN.md) has the formulas.
+
+120 seconds on 29 December 2026 on a 4-core cloud machine, all three goals at the
+app's usual importance of 10, teachers only on their current days:
+
+| | In use | Before: calm only (60 s) | **Now: three goals** |
+| --- | --- | --- | --- |
+| Stress (lower is better) | 56.8 | 53.9 | **56.3** |
+| Classes calmer / worse than now | | 31 / 4 | 20 / 15 |
+| Average end of a day | 14:51 | 15:26 | **14:06** |
+| Days that end after 15:10 | 34 of 143 | 101 of 157 | **25 of 165** |
+| Days that end at 16:40 | 10 | 33 | **0** |
+| Free slots between lessons a week, average class | 0.3 | 2.4 | **0.2** |
+| Free slots between lessons a week, average teacher | 1.5 | 3.2 | **0.8** |
+
+- **The goals pull against each other.** A break in the middle of the day makes a
+  week calmer in the model, but the day ends later. So most of the calm that the
+  search gained before is gone, and the new timetable is only slightly calmer than
+  the one in use. The sliders in the app decide what matters more.
+- **The price is more days with lessons:** 165 instead of 143 for all classes
+  together, so a class comes on 4.7 days instead of 4.1. The days are shorter.
+- The classes that started in 2026 have 40 or 41 periods a week. They need about 8 a
+  day, so 15:10 is as early as they can go home on most days.
+- With 13 changed assumptions about stress, it was calmer than the timetable in
+  use 12 times, and equal when long days do not matter.
+- A short search is not enough here. After 10 seconds, stress was still above the
+  timetable in use, and more days ended late. The app starts with 2 minutes for this problem.
+
+**Calm as the only goal.** Every option passed the independent clash checker, and so did the current
 timetable. Runs of 120 seconds on 29 December 2026, with all ten features of
 the stress model, on a 4-core cloud machine, stress weight 2000, teachers only
 on their current days. Lower is better.
@@ -103,7 +136,7 @@ on their current days. Lower is better.
   by 2.0 to 4.0 points. One of them is the first version of the model with five
   features.
 
-**Before lunch counted as a break**, the same day, the approaches were compared
+**Before lunch counted as a break**, still with calm as the only goal, the approaches were compared
 one by one. These numbers are on another scale, so compare them only with each other:
 
 | | Stress | Classes calmer / worse than now |

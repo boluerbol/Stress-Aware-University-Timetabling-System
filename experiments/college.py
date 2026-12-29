@@ -41,11 +41,14 @@ def main() -> None:
     parser.add_argument("--seconds", type=float, default=60)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--stress-weight", type=float, default=STRESS_WEIGHT)
+    parser.add_argument("--home", type=float, default=10, help="importance of days that end early")
+    parser.add_argument("--gaps", type=float, default=10, help="importance of short gaps")
     parser.add_argument("--stress-aware-a", action="store_true",
                         help="run only approach A with stress in its local search")
     args = parser.parse_args()
 
     inst = load_ctt(args.folder / f"{args.problem}.ctt")
+    inst.home_early, inst.short_gaps = args.home, args.gaps
     model = WeekModel.of(inst)
     scorer = Scorer(inst, model, args.stress_weight)
     current = make_option(scorer, "current", read_solution(args.folder / "current.sol", inst))
@@ -75,6 +78,14 @@ def main() -> None:
               f"{sum(o.penalties.values()):9}{difference(current.plan, o.plan):7.0%}  "
               + ", ".join(f"{v:.1f}" for v in features)
               + f"  {o.timetable.approach}: {better} classes calmer, {worse} worse")
+
+    print("\nDays of the groups, and free slots between lessons:")
+    for label, o in [("current", current)] + [(f"option {i}", o) for i, o in enumerate(options, 1)]:
+        ends = scorer.day_ends(o.plan)
+        group_gaps, teacher_gaps = scorer.gaps(o.plan)
+        print(f"{label:10} days {(ends > 0).sum()}, ending after each slot {np.bincount(ends[ends > 0], minlength=inst.slots + 1)[1:]}, "
+              f"mean last slot {ends[ends > 0].mean():.2f}, gaps a week: groups {group_gaps.mean():.2f}, "
+              f"teachers {teacher_gaps.mean():.2f} (most {teacher_gaps.max()})")
 
     print("\nStress of option 1 minus current, with changed assumptions:")
     for name, params in variations().items():
