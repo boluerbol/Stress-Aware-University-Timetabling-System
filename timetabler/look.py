@@ -17,7 +17,7 @@ CSS = """
   radial-gradient(70rem 34rem at 72% -4rem, #0e3146, #050c15 72%) #050c15; }
 [data-testid="stHeader"] { background: transparent; }
 .block-container { padding-top: 3.2rem; max-width: 1280px; }
-.st-key-coach, .st-key-scan, [class*="st-key-card-"] { border-color: transparent;
+.st-key-coach, .st-key-ends, .st-key-scan, [class*="st-key-card-"] { border-color: transparent;
   background: linear-gradient(#4fdcff, #4fdcff) 0 0 / 22px 2px, linear-gradient(#4fdcff, #4fdcff) 0 0 / 2px 22px,
     linear-gradient(#4fdcff, #4fdcff) 100% 100% / 22px 2px, linear-gradient(#4fdcff, #4fdcff) 100% 100% / 2px 22px,
     rgb(12 32 48 / .82); background-repeat: no-repeat; box-shadow: inset 0 0 0 1px #17384b; }
@@ -321,12 +321,17 @@ def heat(calm: float) -> str:
 def scan(groups: list[str], rows: list[tuple[str, list[float]]]) -> str:
     """A table of reasons x groups. The brighter a cell, the more calm that reason costs."""
     top = max((max(points) for _, points in rows), default=0) or 1
+    return grid(groups, [(name, [(f"{p:.0f}" if p else "", p / top) for p in points]) for name, points in rows])
+
+
+def grid(groups: list[str], rows: list[tuple[str, list[tuple[str, float]]]]) -> str:
+    """A table with one column per group. A cell is a text and how bright it is, from 0 to 1."""
     head = "".join(f"<th>{escape(g)}</th>" for g in groups)
     body = "".join(
         f"<tr><th>{escape(name)}</th>" + "".join(
-            f'<td style="--v:{100 * p / top:.0f}" class="{"hot" if p > .5 * top else ""}">{f"{p:.0f}" if p else ""}</td>'
-            for p in points) + "</tr>"
-        for name, points in rows)
+            f'<td style="--v:{100 * v:.0f}" class="{"hot" if v > .5 else ""}">{escape(text)}</td>'
+            for text, v in cells) + "</tr>"
+        for name, cells in rows)
     return f'<div class="scan"><table><thead><tr><th></th>{head}</tr></thead><tbody>{body}</tbody></table></div>'
 
 

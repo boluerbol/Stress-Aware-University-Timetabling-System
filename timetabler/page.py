@@ -14,7 +14,7 @@ from .bound import stress_limit
 from .instance import Instance, load_ctt
 from .ranking import Option, generate, make_option, top_options
 from .report import DAY_NAMES
-from .scoring import Scorer
+from .scoring import Scorer, teachers
 from .stress import (
     FEATURES,
     Parameters,
@@ -60,10 +60,7 @@ def subjects(path: Path) -> tuple[list[str], list[str]]:
 @st.cache_data
 def size_of(path: Path) -> tuple[int, ...]:
     inst = load_ctt(path)
-    # A lesson without students is a booked room, and its "teacher" is no person.
-    taught = inst.membership.any(axis=0)
-    teachers = {t for c, real in zip(inst.courses, taught) if real for t in (c.teacher, *c.co_teachers)}
-    return (sum(c.lectures for c in inst.courses), len(inst.curricula), len(teachers),
+    return (sum(c.lectures for c in inst.courses), len(inst.curricula), len(teachers(inst)),
             len(inst.rooms), inst.days, inst.slots)
 
 
@@ -252,12 +249,22 @@ def lessons_step() -> tuple[str, builder.Draft | None, Path | None, list[str], l
 
 def start_panel(name: str, draft, path, hard: list[str], times: list[str]) -> None:
     left, right = st.columns(2)
-    speed = left.segmented_control("Search time", list(SPEEDS), default="Quick, 10 s", required=True,
-                                   key="speed")
+    # A whole college has many times more lessons than the example, so it needs a longer search.
+    real = path is not None and path.with_name("current.sol").exists()
+    speed = left.segmented_control("Search time", list(SPEEDS), default="Best, 2 min" if real else "Quick, 10 s",
+                                   required=True, key="speed-real" if real else "speed")
     importance = right.slider(
         "Importance of calm", 0, 20, 10, key="importance",
         help="The other goals are the competition's own: spread each course over the week, "
         "no lonely lessons, enough seats. At 0 the search ignores stress.",
+    )
+    home = left.slider(
+        "Importance of going home early", 0, 20, 10, key="home",
+        help="Late days cost points, and the last slots cost the most. This is a wish, not a stress measurement.",
+    )
+    gaps = right.slider(
+        "Importance of short gaps", 0, 20, 10, key="gaps",
+        help="Free slots between lessons cost points, for every group and for every teacher.",
     )
     troubles = builder.check(draft) if draft else []
     for trouble in troubles[:6]:
@@ -271,6 +278,7 @@ def start_panel(name: str, draft, path, hard: list[str], times: list[str]) -> No
         inst = load_ctt(path)
         inst.hard_subjects = set(hard)
         in_use = path.with_name("current.sol")
+    inst.home_early, inst.short_gaps = home, gaps
     params = with_strengths({f: STRENGTHS[st.session_state.get(f"rule-{f}", "Usual")] for f in FEATURES})
     seconds = SPEEDS[speed]
     result = with_progress(lambda: search(inst, importance, seconds, params, in_use), seconds)
@@ -301,7 +309,8 @@ def rules_step() -> None:
                                  key=f"rule-{feature}", help=advice)
     st.caption(
         "Only the effect of early lessons comes from a sleep study. The other strengths are common "
-        "sense, not measurements. No student was asked, so calm is a prediction of a rough model."
+        "sense, not measurements. No student was asked, so calm is a prediction of a rough model. "
+        "Going home early and short gaps are separate wishes, set in the first step."
     )
 
 
@@ -326,6 +335,43 @@ def badges(option: Option, result: dict) -> list[tuple[str, bool]]:
     if (now := result["timetables"].get("In use now")) and option is not now:
         earned.append(("Calmer than the one in use", option.score.stress < now.score.stress))
     return earned
+
+
+def clock(minutes: float) -> str:
+    return f"{int(minutes) // 60:02}:{int(minutes) % 60:02}"
+
+
+def end_times(result: dict, option: Option) -> tuple[np.ndarray, list[int]]:
+    """group x day: after how many slots the day ends, and the minute of the day at which each slot ends."""
+    ends = result["scorer"].day_ends(option.plan)
+    clocks = [t.split("-")[1].split(":") for t in result["times"]]
+    return ends, [0] + [60 * int(h) + int(m) for h, m in clocks]
+
+
+def usual_end(result: dict, option: Option) -> str:
+    ends, minutes = end_times(result, option)
+    return clock(np.array(minutes)[ends[ends > 0]].mean())
+
+
+def ends_panel(result: dict, name: str, option: Option) -> None:
+    inst = result["scorer"].inst
+    ends, minutes = end_times(result, option)
+    late = max(1, inst.slots - inst.slots // 5)  # the last fifth of the day is late
+    groups, staff = result["scorer"].gaps(option.plan)
+    st.subheader("When groups go home")
+    text = (f"In {name}, a day ends at **{usual_end(result, option)}** on average. {(ends > late).sum()} of "
+            f"{(ends > 0).sum()} days end after {clock(minutes[late])}. Free slots between lessons in a week: "
+            f"{groups.mean():.1f} for a group and {staff.mean():.1f} for a teacher.")
+    now = result["timetables"].get("In use now")
+    if now and now is not option:
+        before, _ = end_times(result, now)
+        g, t = result["scorer"].gaps(now.plan)
+        text += (f" In the timetable in use now, a day ends at {usual_end(result, now)}, {(before > late).sum()} of "
+                 f"{(before > 0).sum()} days end late, and the free slots are {g.mean():.1f} and {t.mean():.1f}.")
+    st.write(text)
+    st.html(look.grid(list(inst.curricula), [
+        (day, [(clock(minutes[e]) if e else "free", (e / inst.slots) ** 5) for e in ends[:, d]])
+        for d, day in enumerate(DAY_NAMES[: inst.days])]))
 
 
 def play(result: dict, plan: np.ndarray) -> None:
@@ -453,7 +499,8 @@ def control_room() -> None:
             worst = coach.calm(model, option.score.worst_stress)
             with column.container(border=True, height="stretch", key=f"card-{name}"):
                 st.html(look.medal(name, coach.calm(model, option.score.stress), best_calm,
-                                   f"{APPROACHES[option.timetable.approach]}. Least calm group: {worst:.0f}",
+                                   f"{APPROACHES[option.timetable.approach]}. Least calm group: {worst:.0f}. "
+                                   f"Groups go home at {usual_end(result, option)} on average",
                                    badges(option, result)))
                 st.download_button(
                     "Choose and save in Excel",
@@ -502,6 +549,8 @@ def control_room() -> None:
             st.rerun()
     with right:
         coach_panel(result, option, who if kind == "Group" else None)
+    with st.container(border=True, key="ends"):
+        ends_panel(result, shown, option)
     with st.container(border=True, key="scan"):
         st.subheader("Stress scan")
         st.write("Every group at once. The number is what each reason costs in calm points.")
