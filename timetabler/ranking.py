@@ -27,6 +27,7 @@ class Option:
     penalties: dict[str, int]
     group_stress: np.ndarray
     group_reasons: list[list[str]]
+    features: np.ndarray  # group x feature, in the order of stress.FEATURES
 
 
 def difference(a: np.ndarray, b: np.ndarray) -> float:
@@ -88,9 +89,9 @@ def make_option(scorer: Scorer, name: str, plan: np.ndarray) -> Option:
     if problems:
         raise RuntimeError(f"{name} has a clash: {problems[0]}")
     busy, hard = scorer.patterns(plan)
-    features = np.array(model.features(busy, hard)).T.tolist()
+    features = np.array(model.features(busy, hard)).T
     return Option(tt, plan, scorer.score(plan), itc_penalties(tt), model.stress(busy, hard),
-                  [reasons(f) for f in features])
+                  [reasons(f) for f in features.tolist()], features)
 
 
 def top_options(inst: Instance, model: WeekModel, candidates, count: int = 3,

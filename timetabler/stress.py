@@ -89,21 +89,13 @@ class Parameters:
 
     def causes(self) -> list[tuple]:
         """Extra chance of overload per feature, in the order of FEATURES."""
-        return [
-            (0.0, *values)
-            for values in (
-                self.longest_day,
-                self.idle_gaps,
-                self.edge_lectures,
-                self.campus_days,
-                self.hard_pairs,
-                self.biggest_gap,
-                self.hard_day,
-                self.longest_run,
-                self.late_hard,
-                self.lonely_days,
-            )
-        ]
+        return [(0.0, *getattr(self, name)) for name in PARAMETER_OF_FEATURE]
+
+
+PARAMETER_OF_FEATURE = (
+    "longest_day", "idle_gaps", "edge_lectures", "campus_days", "hard_pairs",
+    "biggest_gap", "hard_day", "longest_run", "late_hard", "lonely_days",
+)
 
 
 def build_network(params: Parameters = Parameters()) -> BayesianNetwork:
@@ -216,6 +208,15 @@ class WeekModel:
         values = self.features(busy, hard)
         states = tuple(np.searchsorted(l, v, side="right") for l, v in zip(self.limits, values))
         return self.table[states]
+
+
+def with_strengths(strengths: dict[str, float]) -> Parameters:
+    """The usual numbers with the effect of some features made weaker or stronger."""
+    base, names = Parameters(), dict(zip(FEATURES, PARAMETER_OF_FEATURE))
+    return replace(base, **{
+        names[f]: tuple(min(0.9, factor * v) for v in getattr(base, names[f]))
+        for f, factor in strengths.items()
+    })
 
 
 def reasons(values: list[int]) -> list[str]:
