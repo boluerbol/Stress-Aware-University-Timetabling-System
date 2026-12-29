@@ -13,6 +13,9 @@ person makes the final choice.
 college uses. [docs/DESIGN.md](docs/DESIGN.md) explains how it works, what is assumed, and the
 first results. [docs/AI_USE.md](docs/AI_USE.md) says how AI was used.
 
+**Try it online:** [Timetable Core](https://stress-aware-university-timetabling-system-6su6qfugizvvuvvrpsq.streamlit.app/).
+If it is asleep, one click wakes it.
+
 ![A group's week as a board, with the coach beside it](docs/app.png)
 
 ## What the app does
