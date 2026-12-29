@@ -98,3 +98,11 @@ def test_steps_of_local_search_agree_with_the_full_score(problem, long_lessons, 
             assert cost == pytest.approx(scorer.cost(score))
             work.take(found)
     assert seen[True] > 20 and (long_lessons or seen[False] > 5)
+
+
+def test_a_very_slow_computer_still_gets_timetables(problem):
+    """The normal time is far too short here for even one timetable."""
+    inst, model = problem
+    found = generate(inst, model, seconds=0.001)
+    options = top_options(inst, model, found)
+    assert options and all(find_clashes(o.timetable) == [] for o in options)

@@ -109,8 +109,11 @@ def with_progress(work, seconds: float) -> dict:
             passed = time.perf_counter() - start
             if passed < seconds:
                 message = f"Trying thousands of weeks, {seconds - passed:.0f} seconds left"
-            else:
+            elif passed < seconds + 5:
                 message = "Checking the best ones for clashes"
+            else:
+                message = (f"This takes longer than planned. Still working, {passed:.0f} "
+                           "seconds so far. Please keep this page open.")
             bar.progress(min(0.99, passed / (seconds + 4)), message)
             time.sleep(0.2)
         result = job.result()
@@ -183,7 +186,7 @@ def lessons_step() -> tuple[str, builder.Draft | None, Path | None, list[str]]:
                 "Write the same word next to the room.", default=""),
         },
     )
-    left, middle, right = st.columns(3)
+    left, middle, right = st.columns([4, 5, 3])
     with left:
         st.subheader("Rooms")
         rooms = st.data_editor(

@@ -1,6 +1,7 @@
 """Runs both approaches and picks the three least stressful, different timetables."""
 
 import os
+import random
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -10,6 +11,7 @@ from pathlib import Path
 import numpy as np
 
 from . import approach_a, approach_b
+from .csp import CSP
 from .instance import Instance
 from .scoring import Score, Scorer
 from .stress import WeekModel, reasons
@@ -17,6 +19,7 @@ from .timetable import Timetable, assign_rooms, find_clashes, itc_penalties
 
 STRESS_WEIGHT = 500.0  # default: 1 point of stress (of 100) is worth 5 penalty points
 ONLINE = Path("/mount/src")  # where Streamlit Community Cloud keeps its apps
+PATIENCE = 40  # seconds of extra time where the usual time brings no timetable at all
 MIN_DIFFERENCE = 0.15  # share of lectures that must differ between two options
 FIRST = 0.4  # share of the time for both approaches on their own (less for small problems)
 # Share of the time that is left, how many timetables to continue from, how freely to accept worse ones.
@@ -51,6 +54,12 @@ def _polish(inst, model, weight, seconds, seed, plan, heat):
     rng = np.random.default_rng(seed)
     better, score = approach_a.improve(Scorer(inst, model, weight), plan, rng, seconds, heat)
     return score, better
+
+
+def _any_plan(inst, model, weight, seconds, seed):
+    """One timetable without clashes as soon as there is one, or an empty list."""
+    plan = CSP(inst).solve(random.Random(seed), seconds)
+    return [] if plan is None else [(Scorer(inst, model, weight).score(plan), plan)]
 
 
 def cores() -> int:
@@ -112,6 +121,10 @@ def generate(inst: Instance, model: WeekModel, seconds: float, seed: int = 0,
         runs = [(name, pool.submit(_run, solve, inst, model, stress_weight, first * seconds, s, options))
                 for (name, solve, options), s in jobs]
         found = [*start, *((name, score, plan) for name, run in runs for score, plan in run.result())]
+        if not found:  # a slow computer did not even get to a first timetable
+            runs = [pool.submit(_any_plan, inst, model, stress_weight, max(PATIENCE, seconds), 1000 * seed + 50 + i)
+                    for i in range(workers)]
+            found = [("A+" if stress_weight else "A", *f) for run in runs for f in run.result()]
         left = seconds if start else (1 - first) * seconds
         cost = Scorer(inst, model, stress_weight).cost
         for turn, (share, starts, heat) in enumerate(rounds, 1):
