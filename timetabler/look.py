@@ -78,7 +78,7 @@ SCENE = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 330">
 HERO = f"""
 <style>.hero {{ background: #35aee8 url(data:image/svg+xml;base64,{b64encode(SCENE.encode()).decode()})
   right bottom / cover no-repeat; }}
-@media (max-width: 700px) {{ .hero {{ min-height: 340px; background-size: auto 205px; }} }}</style>
+@media (max-width: 700px) {{ .stHtml .hero {{ min-height: 350px; background-size: auto 205px; }} }}</style>
 <section class="hero"><h1>Timetable Quest</h1>
 <p>Build a week without clashes, then make it as calm as you can.</p></section>
 """
