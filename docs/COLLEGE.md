@@ -13,7 +13,9 @@ repository, and teachers are numbers in everything we use.
    where it says `"47"`.
 3. Save the two results as `lessons.csv` and `names.json` in `data/college/`,
    which Git ignores.
-4. Run `python -m experiments.convert_edupage data/college`, then
+4. Optional: write the bell times of the page into `data/college/times.txt`, one
+   line per slot, such as `08:30-09:10`. The app shows them.
+5. Run `python -m experiments.convert_edupage data/college`, then
    `python -m experiments.college data/college --seconds 120`.
 
 ```js

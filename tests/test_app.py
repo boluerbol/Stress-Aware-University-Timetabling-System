@@ -98,3 +98,15 @@ def test_long_lessons_and_the_timetable_in_use(tmp_path):
     groups = builder.views(option.timetable.placements, result["scorer"].inst, set(), str)[0]
     lengths = {t["title"]: t["length"] for t in app.tiles(result, option, groups.weeks["q1"])}
     assert lengths["A"] == 2 and lengths["B"] == 3
+
+
+def test_ready_made_problems_get_clock_times():
+    page = AppTest.from_file(APP, default_timeout=60).run()
+    page.segmented_control(key="source").set_value("A ready-made problem").run()
+    page.selectbox(key="problem").set_value("comp11").run()
+    page.number_input(key="minutes-comp11").set_value(45).run()
+    assert not page.exception
+    assert "slot 1 08:30-09:15, slot 2 09:25-10:10" in " ".join(c.value for c in page.caption)
+    page.button(key="create").click().run()
+    assert not page.exception
+    assert page.session_state["result"]["times"][1] == "09:25-10:10"

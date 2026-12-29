@@ -18,7 +18,8 @@ hours and special rooms were on this list and are done.
    days are hard on teachers too.
 4. **Locked lessons.** A teacher should be able to fix one lesson in place and
    search again around it.
-5. **Lunch break.** Nothing keeps a free slot in the middle of the day.
+5. **Lunch break.** Nothing keeps a free slot in the middle of the day, and the
+   score does not know that the college has 50 minutes between slots 5 and 6.
 
 ## The search
 

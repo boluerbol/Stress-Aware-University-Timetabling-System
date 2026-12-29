@@ -132,7 +132,21 @@ def load_draft(draft: builder.Draft) -> None:
     st.session_state.version = st.session_state.get("version", 0) + 1
 
 
-def lessons_step() -> tuple[str, builder.Draft | None, Path | None, list[str]]:
+def clock_inputs(box, first: str, minutes: int, pause: int, key: str) -> tuple[str, int, int]:
+    """When the first lesson starts, and how long lessons and breaks are."""
+    a, b = box.columns(2)
+    minutes = a.number_input("Minutes each", 20, 180, minutes, 5, key=f"minutes-{key}")
+    pause = b.number_input("Break", 0, 60, pause, 5, key=f"pause-{key}")
+    hour, minute = map(int, first.split(":"))
+    start = box.time_input("First lesson", f"{hour:02}:{minute:02}", key=f"first-{key}")
+    return f"{start:%H:%M}", int(minutes), int(pause)
+
+
+def show_times(times: list[str]) -> None:
+    st.caption("Times of a day: " + ", ".join(f"slot {i} {t}" for i, t in enumerate(times, 1)) + ".")
+
+
+def lessons_step() -> tuple[str, builder.Draft | None, Path | None, list[str], list[str]]:
     source = st.segmented_control(
         "What do you want to plan?", ["My own timetable", "A ready-made problem"],
         default="My own timetable", required=True, key="source",
@@ -147,7 +161,13 @@ def lessons_step() -> tuple[str, builder.Draft | None, Path | None, list[str]]:
             help="The first choice is a guess from the names. Competition problems have only "
             "codes, so there it is the courses with 5 or more lectures a week.",
         )
-        return name, None, known[name], hard
+        slots = size_of(known[name])[-1]
+        times = builder.read_times(known[name].with_name("times.txt"), slots)
+        if times is None:
+            st.write("This problem has no clock times. Set them as you like. They change nothing in the search.")
+            times = builder.slot_times(*clock_inputs(st.container(), "08:30", 80, 10, name), slots)
+        show_times(times)
+        return name, None, known[name], hard, times
 
     if "draft" not in st.session_state:
         load_draft(builder.example())
@@ -207,24 +227,21 @@ def lessons_step() -> tuple[str, builder.Draft | None, Path | None, list[str]]:
                 "Days off": st.column_config.MultiselectColumn(options=DAY_NAMES[:6]),
                 "Hours off": st.column_config.MultiselectColumn(
                     options=builder.hour_choices(6, 10),
-                    help="Mon 1 is the first lesson on Monday. Every day 1 is the first lesson of all days.")})
+                    help="Mon 1 is slot 1 on Monday. Every day 1 is slot 1 of all days.")})
     with right:
         st.subheader("The week")
         a, b = st.columns(2)
         days = a.number_input("Days", 1, 6, draft.days, key=f"days-{version}")
         slots = b.number_input("Lessons a day", 2, 10, draft.slots, key=f"slots-{version}")
-        minutes = a.number_input("Minutes each", 20, 180, draft.minutes, 5, key=f"minutes-{version}")
-        pause = b.number_input("Break", 0, 60, draft.pause, 5, key=f"pause-{version}")
-        hour, minute = map(int, draft.first_lesson.split(":"))
-        first = st.time_input("First lesson", f"{hour:02}:{minute:02}", key=f"first-{version}")
-    edited = builder.Draft(lessons, teachers, rooms, int(days), int(slots),
-                           f"{first:%H:%M}", int(minutes), int(pause))
+        clock = clock_inputs(st.container(), draft.first_lesson, draft.minutes, draft.pause, version)
+    edited = builder.Draft(lessons, teachers, rooms, int(days), int(slots), *clock)
+    show_times(edited.times())
     save.download_button("Save my lists", builder.to_excel(edited), "my-lessons.xlsx",
                          icon=":material/save:", on_click="ignore")
-    return "My timetable", edited, None, []
+    return "My timetable", edited, None, [], edited.times()
 
 
-def start_panel(name: str, draft, path, hard: list[str]) -> None:
+def start_panel(name: str, draft, path, hard: list[str], times: list[str]) -> None:
     left, right = st.columns(2)
     speed = left.segmented_control("Search time", list(SPEEDS), default="Quick, 10 s", required=True,
                                    key="speed")
@@ -240,11 +257,11 @@ def start_panel(name: str, draft, path, hard: list[str]) -> None:
                      icon=":material/play_arrow:", disabled=bool(troubles)):
         return
     if draft:
-        inst, times, in_use = builder.build(draft), draft.times(), None
+        inst, in_use = builder.build(draft), None
     else:
         inst = load_ctt(path)
         inst.hard_subjects = set(hard)
-        times, in_use = [f"Slot {i}" for i in range(1, inst.slots + 1)], path.with_name("current.sol")
+        in_use = path.with_name("current.sol")
     params = with_strengths({f: STRENGTHS[st.session_state.get(f"rule-{f}", "Usual")] for f in FEATURES})
     seconds = SPEEDS[speed]
     result = with_progress(lambda: search(inst, importance, seconds, params, in_use), seconds)
@@ -380,7 +397,7 @@ def coach_panel(result: dict, option: Option, group: str | None) -> None:
             if move is None:
                 st.write("No single move makes this timetable calmer.")
             else:
-                place = [f"{DAY_NAMES[p // inst.slots]} {result['times'][p % inst.slots]}"
+                place = [f"{DAY_NAMES[p // inst.slots]}, slot {p % inst.slots + 1} ({result['times'][p % inst.slots]})"
                          for p in (move.old, move.new)]
                 gain = coach.calm(model, move.stress) - coach.calm(model, option.score.stress)
                 course = inst.courses[move.course].id

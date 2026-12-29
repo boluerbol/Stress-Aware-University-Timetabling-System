@@ -74,6 +74,7 @@ def test_views_and_excel_show_every_lesson():
         builder.timetable_excel([groups, teachers, rooms], 5, builder.example().times())))
     assert book.sheetnames == ["Groups", "Teachers", "Rooms"]
     assert book["Teachers"]["B4"].value == "Mathematics\nCS-1, CS-2 · A-1"
+    assert book["Teachers"]["A4"].value == "Slot 2\n10:00-11:20" and book["Teachers"]["A4"].alignment.wrap_text
 
 
 def test_hours_off_block_single_lessons():
@@ -104,3 +105,13 @@ def test_types_of_rooms_are_compared_without_capitals():
     assert builder.check(draft) == []
     draft.lessons["Room type"] = "gym"
     assert builder.check(draft) == ["There are 35 lessons for rooms of type gym, but they offer only 30 places."]
+
+
+def test_bell_times_come_from_a_file_only_if_they_fit(tmp_path):
+    file = tmp_path / "times.txt"
+    assert builder.read_times(file, 2) is None
+    file.write_text("08:30-09:10\n13:00-13:40\n")
+    assert builder.read_times(file, 2) == ["08:30-09:10", "13:00-13:40"]
+    assert builder.read_times(file, 3) is None
+    file.write_text("morning\nafternoon\n")
+    assert builder.read_times(file, 2) is None

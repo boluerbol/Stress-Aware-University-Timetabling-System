@@ -175,6 +175,7 @@ BOARD_CSS = """
 .head, .time { text-align: center; padding: 6px 2px; }
 .head { font: 600 17px "Exo 2", sans-serif; color: #4fdcff; }
 .time { align-self: center; font-size: 13px; font-weight: 500; white-space: nowrap; color: #a9c9d8; }
+.time b { display: block; font-size: 14.5px; color: #dcf1fa; }
 .cell { position: relative; display: grid; gap: 4px; min-height: 70px; padding: 3px; border-radius: 4px; border: 0; font: inherit; color: inherit;
   background: rgb(14 38 55 / .6); box-shadow: inset 0 0 0 1px #15364a; }
 .tile { --c: #5fe0ff; font: inherit; text-align: left; color: #dcf1fa; border-radius: 3px; padding: 7px 9px; cursor: grab; min-width: 0; overflow-wrap: anywhere;
@@ -216,7 +217,9 @@ export default function (component) {
     board.append(make("div"));
     data.days.forEach((d) => board.append(make("div", "head", d)));
     data.times.forEach((time, slot) => {
-      board.append(make("div", "time", time));
+      const label = make("div", "time", time);
+      label.prepend(make("b", "", `Slot ${slot + 1}`));
+      board.append(label);
       data.days.forEach((dayName, day) => {
         const period = day * data.times.length + slot;
         const gain = held ? held.to[period] : undefined;
@@ -226,7 +229,7 @@ export default function (component) {
           const hint = make("span", "hint", signed(gain));
           hint.append(make("small", "", gain > 0 ? "calmer" : gain < 0 ? "harder" : "same"));
           cell.append(hint);
-          cell.setAttribute("aria-label", `Move to ${dayName} ${time}, calm ${signed(gain)}`);
+          cell.setAttribute("aria-label", `Move to ${dayName}, slot ${slot + 1}, ${time}, calm ${signed(gain)}`);
           const l = held;
           cell.onclick = () => place(l, period);
           cell.ondragover = (e) => e.preventDefault();

@@ -9,6 +9,7 @@ from dataclasses import dataclass, field, replace
 
 import pandas as pd
 from openpyxl import Workbook
+from openpyxl.styles import Alignment
 
 from .instance import Course, Instance, Room
 from .report import DAY_NAMES
@@ -34,9 +35,23 @@ class Draft:
 
     def times(self) -> list[str]:
         """When each lesson of the day starts and ends."""
-        hour, minute = map(int, self.first_lesson.split(":"))
-        starts = [hour * 60 + minute + i * (self.minutes + self.pause) for i in range(self.slots)]
-        return [f"{clock(s)}-{clock(s + self.minutes)}" for s in starts]
+        return slot_times(self.first_lesson, self.minutes, self.pause, self.slots)
+
+
+def slot_times(first: str, minutes: int, pause: int, slots: int) -> list[str]:
+    """ "08:30-09:50" and so on, one for each slot of a day."""
+    hour, minute = map(int, first.split(":"))
+    starts = [hour * 60 + minute + i * (minutes + pause) for i in range(slots)]
+    return [f"{clock(s)}-{clock(s + minutes)}" for s in starts]
+
+
+def read_times(path, slots: int) -> list[str] | None:
+    """The bell times of a school from a file with one line per slot, or None without a good file."""
+    if not path.exists():
+        return None
+    lines = path.read_text(encoding="utf-8").split()
+    good = len(lines) == slots and all(re.fullmatch(r"\d\d:\d\d-\d\d:\d\d", line) for line in lines)
+    return lines if good else None
 
 
 def clock(minutes: int) -> str:
@@ -241,6 +256,8 @@ def _write(book: Workbook, title: str, rows: list[list]) -> None:
             cell = sheet.cell(i, j, value)
             if isinstance(value, str):
                 cell.data_type = "s"  # a name such as "=1+1" stays text, never a formula
+                if "\n" in value:
+                    cell.alignment = Alignment(wrap_text=True, vertical="top")
     for column in sheet.columns:
         width = max(len(line) for c in column for line in str(c.value or "").split("\n"))
         sheet.column_dimensions[column[0].column_letter].width = min(40, width + 3)
@@ -357,7 +374,7 @@ def timetable_excel(all_views: list[View], days: int, times: list[str]) -> bytes
     for view in all_views:
         rows = []
         for name, lessons in view.weeks.items():
-            week = [[t] + [""] * days for t in times]
+            week = [[f"Slot {i}\n{t}"] + [""] * days for i, t in enumerate(times, 1)]
             for _, day, slot, length, title, detail, _ in lessons:
                 for s in range(slot, slot + length):
                     entry = f"{title}\n{detail}"
