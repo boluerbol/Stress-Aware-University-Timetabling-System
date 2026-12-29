@@ -38,10 +38,12 @@ Each lecture is a variable. Its domain is every (period, room) it could use.
 - **Random restarts** give up on an unlucky attempt, and also make the
   timetables different from each other.
 
-Local search then lowers the competition's own penalty by moving one lecture at
-a time. It uses simulated annealing: it sometimes accepts a worse timetable, less
-and less often, so that it does not get stuck. Stress plays no part until the
-final ranking. Up to 50 timetables are ranked, by the cost formula below.
+Local search then lowers the cost. One step moves a lecture. Another swaps two
+periods: it moves a lecture to the other period, sends the lectures it clashes
+with back the other way, and repeats that until nothing clashes. Only the groups
+that a step touches are scored again. The search uses simulated annealing: it sometimes accepts a worse timetable, less
+and less often, so that it does not get stuck. In the plain version of A stress plays
+no part until the final ranking. Up to 50 timetables are ranked, by the cost formula below.
 
 ## Approach B: genetic algorithm
 
@@ -52,12 +54,43 @@ repaired where lectures clash. The child replaces the worst one if it is better.
     cost = 1,000,000 x broken rules + 500 x stress + competition penalty
 
 The weight 500 is our choice (`--stress-weight`). It makes one point of stress
-worth 5 penalty points, and the slider in the app changes it. B runs twice side by side, because one run ends
-with nearly identical timetables.
+worth 5 penalty points, and the slider in the app changes it.
 
-The app and the command line also run a third variant, **A stress-aware**: the
-local search of A with the same cost formula. It is the stretch goal of the
-proposal and is always labelled, so that the comparison of A and B stays clear.
+A third variant is **A stress-aware**: the local search of A with the same cost
+formula. It is the stretch goal of the proposal and is always labelled, so that
+the comparison of A and B stays clear.
+
+## Both together: the search in the app
+
+1. For 40% of the time stress-aware A and B search on their own, one run per core.
+2. Then local search continues from the best four different timetables.
+3. For the last quarter of the time all cores work on the best two.
+
+Problems with fewer than 100 lessons get four shorter rounds instead of two,
+because a round soon gets stuck there. An option shows which approach its timetable started from. "Keep improving"
+repeats steps 2 and 3 from the three options. The experiments that compare A and
+B do not use this mix.
+
+## How close is it to the best?
+
+Trying every timetable is impossible, so there are two answers.
+
+**A limit, for every problem.** For each group we calculate the calmest week that
+its number of lessons and hard lessons allows, as if it were alone. No timetable
+can be calmer. It ignores teachers, rooms and shared lessons, so usually it cannot
+be reached. The true best lies between our timetable and the limit. A test
+compares it with every possible week of a tiny problem.
+
+**A proof, for one small problem.** `experiments/prove.py` gives the app's example
+(35 lessons, 4 groups) to CP-SAT, an exact solver. It proved that no timetable has
+a cost below 484.58 at importance 10. The best one our search found costs 484.75
+(stress 48.3, limit 47.3), and the solver found nothing better. The small
+difference is the rounding in the solver's table, worth less than 0.02 stress
+points. "Best" means best for our stress model and this balance of the goals.
+
+The search does not get there every time. In 8 runs of 20 seconds it did so 5
+times. The others missed by at most 0.4 stress points, or that much in penalty. For the
+benchmark problems and the college nothing is proven, only the limit is known.
 
 ## The Bayesian network
 
@@ -219,33 +252,34 @@ look.
 
 | Problem | A not ranked | A ranked | A stress-aware | B genetic |
 | --- | --- | --- | --- | --- |
-| comp01 stress | 62.1 | 61.6 | 60.6 | 60.9 |
-| comp02 stress | 58.1 | 58.1 | 57.3 | 57.8 |
-| comp03 stress | 57.3 | 57.3 | 56.1 | 56.4 |
-| comp05 stress | 56.7 | 56.7 | 56.5 | 55.8 |
-| comp11 stress | 63.0 | 62.7 | 60.6 | 61.5 |
-| comp01 penalty | 4 | 6 | 4 | 10 |
-| comp02 penalty | 176 | 176 | 94 | 180 |
-| comp03 penalty | 174 | 174 | 126 | 186 |
-| comp05 penalty | 690 | 690 | 631 | 462 |
+| comp01 stress | 62.1 | 62.0 | 60.5 | 60.9 |
+| comp02 stress | 57.8 | 57.8 | 57.0 | 57.7 |
+| comp03 stress | 57.1 | 57.1 | 56.2 | 56.6 |
+| comp05 stress | 56.0 | 56.0 | 55.8 | 55.8 |
+| comp11 stress | 63.5 | 62.4 | 60.3 | 61.7 |
+| comp01 penalty | 4 | 4 | 4 | 10 |
+| comp02 penalty | 140 | 140 | 88 | 180 |
+| comp03 penalty | 144 | 144 | 104 | 194 |
+| comp05 penalty | 538 | 538 | 416 | 478 |
 | comp11 penalty | 0 | 0 | 0 | 1 |
 
 "A not ranked" is A's timetable with the lowest penalty. "A ranked" picks from the
 same timetables by the balance of stress and penalty used in approach B.
 
-- B finds calmer timetables than A on all five problems, by 0.3 to 1.5 points.
-- Ranking alone made little difference: 0 to 0.5 points.
-- Adding the stress score to A's local search (the stretch goal) beats B on
-  four of the five. It spends its time on 3 timetables and plain A on up to 50, so
-  part of its lower penalty comes from that.
-- B stayed ahead of A in all 65 checks with changed assumptions, also with only
-  the five features of the first version.
+- B finds calmer timetables than A on all five problems, but on comp02 and comp05
+  by only 0.1 and 0.2 points. That is too little to count after two runs. On the
+  others it is 0.5 to 1.8 points.
+- Ranking alone made little difference: 0 to 1.1 points.
+- Adding the stress score to A's local search (the stretch goal) beats B on four
+  of the five and equals it on comp05, with a lower penalty on all five. It
+  spends its time on 3 timetables and plain A on up to 50, so part of its lower
+  penalty comes from that.
+- With 13 changed assumptions B stayed level with or ahead of A in 63 of 65
+  checks. The two exceptions are on comp02, by 0.1 and 0.2 points.
+- These numbers include the improved local search. Before it, B's lead over A was
+  0.3 to 1.5 points.
 - Scores from before 29 December are not comparable, because the scale changed.
 
 ## Next
 
-1. Data with both class times and stress. The original StudentLife files have
-   both, but Dartmouth's site was down on 24 December 2026.
-2. Put the Streamlit app online.
-3. Longer runs, all planned instances. A real college timetable is done, see
-   [COLLEGE.md](COLLEGE.md).
+See [IMPROVE.md](IMPROVE.md).

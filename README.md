@@ -11,7 +11,8 @@ person makes the final choice.
 
 [docs/COLLEGE.md](docs/COLLEGE.md) compares our timetables with the one a real
 college uses. [docs/DESIGN.md](docs/DESIGN.md) explains how it works, what is assumed, and the
-first results. [docs/AI_USE.md](docs/AI_USE.md) says how AI was used.
+first results. [docs/AI_USE.md](docs/AI_USE.md) says how AI was used,
+and [docs/IMPROVE.md](docs/IMPROVE.md) what should come next.
 
 **Try it online:** [Timetable Core](https://stress-aware-university-timetabling-system-6su6qfugizvvuvvrpsq.streamlit.app/).
 If it is asleep, one click wakes it.
@@ -77,5 +78,6 @@ python -m experiments.compare comp01 comp02 --seconds 20 --seeds 2
 | `timetabler/stress.py` | the stress network and its numbers |
 | `timetabler/scoring.py` | fast scoring used by both approaches |
 | `timetabler/timetable.py` | room assignment and the independent clash checker |
-| `timetabler/ranking.py` | runs both approaches and picks three options |
+| `timetabler/ranking.py` | runs both approaches, improves their best timetables, picks three options |
+| `timetabler/bound.py` | a stress that no timetable can beat |
 | `timetabler/report.py` | the HTML page |
