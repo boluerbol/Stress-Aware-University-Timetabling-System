@@ -15,48 +15,164 @@ import time
 import numpy as np
 
 from .csp import CSP
-from .scoring import Score, Scorer
+from .scoring import VIOLATION, WORST_SHARE, Score, Scorer
+
+CHAINS = 0.5  # share of the steps that swap a chain of lectures
 
 
-def improve(scorer: Scorer, plan: np.ndarray, rng, seconds: float) -> tuple[np.ndarray, Score]:
+class Working:
+    """A clash-free timetable with its cost, kept up to date group by group.
+
+    Working out the full score after every step would take most of the time. A step
+    touches few groups, so only their weeks are looked at again.
+    """
+
+    def __init__(self, scorer: Scorer, plan: np.ndarray):
+        self.scorer, self.inst = scorer, scorer.inst
+        self.plan = plan
+        self.busy, self.hard = scorer.patterns(plan)
+        self.stress = scorer.model.stress(self.busy, self.hard)
+        self.isolated = scorer.isolated[self.busy].sum(axis=1)
+        self.missing = np.array([self._missing_days(plan, c) for c in range(len(plan))])
+        self.unseated = np.array([self._unseated(plan, p) for p in range(plan.shape[1])])
+        self.cost = self._cost(self.stress, self.isolated, self.missing, self.unseated)
+
+    def _missing_days(self, plan, c) -> int:
+        used = plan[c].reshape(self.inst.days, self.inst.slots).any(axis=1).sum()
+        return max(0, self.scorer.min_days[c] - used)
+
+    def _unseated(self, plan, period) -> int:
+        if self.inst.rooms_fixed:
+            return 0
+        sizes = np.sort(self.inst.sizes[plan[:, period]])[::-1][: len(self.inst.rooms)]
+        return int(np.maximum(sizes - self.inst.capacities[: len(sizes)], 0).sum())
+
+    def _cost(self, stress, isolated, missing, unseated) -> float:
+        together = (1 - WORST_SHARE) * stress.mean() + WORST_SHARE * stress.max()
+        return float(self.scorer.stress_weight * together + 2 * isolated.sum()
+                     + 5 * missing.sum() + unseated.sum())
+
+    def allowed(self, plan: np.ndarray, changed, periods) -> bool:
+        """No hard rule is broken by the lessons that moved."""
+        inst, running = self.inst, self.inst.occupied(plan)
+        for c in changed:
+            own = running[c]
+            if own.max() > 1 or (plan[c] & inst.blocked[c]).any():
+                return False
+            if (running[inst.clash[c]][:, own > 0]).any():
+                return False
+            if self.scorer.apart is not None:
+                days = self.scorer.per_day(plan[inst.apart[c]]).sum(axis=0)
+                mine = self.scorer.per_day(plan[c : c + 1])[0]
+                if ((mine > 0) & (days > (1 if inst.apart[c, c] else 0))).any():
+                    return False
+        return inst.rooms_fixed or not self.scorer.room_problems(plan[:, periods]).any()
+
+    def try_plan(self, plan: np.ndarray, changed, periods):
+        """The cost of a changed plan and what to store if it is taken."""
+        curricula = self.scorer.curricula_of
+        groups = np.unique(np.concatenate([curricula[c] for c in changed])).astype(int)
+        busy, hard = self.scorer.patterns(plan, groups)
+        stress, isolated = self.stress.copy(), self.isolated.copy()
+        missing, unseated = self.missing.copy(), self.unseated.copy()
+        if len(groups):
+            stress[groups] = self.scorer.model.stress(busy, hard)
+            isolated[groups] = self.scorer.isolated[busy].sum(axis=1)
+        for c in changed:
+            missing[c] = self._missing_days(plan, c)
+        for p in periods:
+            unseated[p] = self._unseated(plan, p)
+        cost = self._cost(stress, isolated, missing, unseated)
+        return cost, (plan, stress, isolated, missing, unseated, cost)
+
+    def take(self, found) -> None:
+        self.plan, self.stress, self.isolated, self.missing, self.unseated, self.cost = found
+
+
+def move_one(work: Working, rng, temperature: float):
+    """Take one lecture out and put it into the best place, with some randomness.
+
+    Lectures that stand in the way there go to its old place.
+    """
+    scorer, inst = work.scorer, work.inst
+    new = work.plan.copy()
+    c = int(rng.integers(len(new)))
+    old = int(rng.choice(np.flatnonzero(new[c])))
+    new[c, old] = False
+    costs = scorer.placement_costs(new, c)
+    costs[old] = np.inf  # leaving it where it was would be no step
+    target = int(np.argmin(costs + rng.exponential(temperature, len(costs))))
+    new[c, target] = True
+    changed = [c]
+    if costs[target] >= VIOLATION:
+        starts = np.arange(inst.periods)
+        overlap = (starts < target + inst.lengths[c]) & (starts + inst.lengths[:, None] > target)
+        in_the_way, places = np.nonzero(new & overlap & inst.clash[c][:, None])
+        new[in_the_way, places] = False
+        if new[in_the_way, old].any() or len(set(in_the_way)) < len(in_the_way):
+            return None
+        new[in_the_way, old] = True
+        changed += in_the_way.tolist()
+        periods = sorted({old, target, *places.tolist()})
+    else:
+        periods = [old, target]
+    return new, changed, periods
+
+
+def exchange(work: Working, rng):
+    """Swap a chain of lectures between two periods.
+
+    One lecture changes its period. Everything it would clash with there goes the
+    other way, then everything those lectures clash with, and so on. The result
+    cannot have a new clash of teachers or groups.
+    """
+    clash, plan = work.inst.clash, work.plan
+    c = int(rng.integers(len(plan)))
+    a, b = int(rng.choice(np.flatnonzero(plan[c]))), int(rng.integers(plan.shape[1]))
+    if a == b or plan[c, b]:
+        return None
+    side = {a: {c}, b: set()}
+    here, there, fresh = a, b, [c]
+    while fresh:
+        met = plan[:, there] & clash[fresh].any(axis=0)
+        fresh = [int(k) for k in np.flatnonzero(met) if k not in side[there]]
+        side[there].update(fresh)
+        here, there = there, here
+    if any(plan[k, b] for k in side[a]) or any(plan[k, a] for k in side[b]):
+        return None  # a course would meet twice in one period
+    new = plan.copy()
+    for period, other in ((a, b), (b, a)):
+        chain = list(side[period])
+        new[chain, period], new[chain, other] = False, True
+    return new, [*side[a], *side[b]], [a, b]
+
+
+def improve(scorer: Scorer, plan: np.ndarray, rng, seconds: float,
+            heat: float = 2.5) -> tuple[np.ndarray, Score]:
     """Local search with simulated annealing.
 
-    Take one lecture out and put it into the best place, with some randomness
-    that fades. Worse timetables are accepted now and then, less and less often,
-    so that the search can leave a local optimum. No step may create a clash.
+    Worse timetables are accepted now and then, less and less often, so that the
+    search can leave a local optimum. No step may create a clash.
     """
-    score = scorer.score(plan)
-    cost = scorer.cost(score)
-    best, best_score, best_cost = plan, score, cost
+    work = Working(scorer, plan)
+    best, best_cost = plan, work.cost
+    single_periods = scorer.inst.lengths.max() == 1
     start = time.perf_counter()
     while (elapsed := time.perf_counter() - start) < seconds:
-        temperature = 4.0 * 0.02 ** (elapsed / seconds)
-        new = plan.copy()
-        c = rng.integers(len(new))
-        old = rng.choice(np.flatnonzero(new[c]))
-        new[c, old] = False
-        costs = scorer.placement_costs(new, c)
-        costs[old] = np.inf  # leaving it where it was would be no step
-        target = int(np.argmin(costs + rng.exponential(temperature, len(costs))))
-        new[c, target] = True
-        new_score = scorer.score(new)
-        if new_score.violations > score.violations:
-            # The place is taken: try giving the lectures in the way our old one.
-            inst = scorer.inst
-            starts = np.arange(inst.periods)
-            overlap = (starts < target + inst.lengths[c]) & (starts + inst.lengths[:, None] > target)
-            in_the_way, places = np.nonzero(new & overlap & inst.clash[c][:, None])
-            new[in_the_way, places] = False
-            if new[in_the_way, old].any() or len(set(in_the_way)) < len(in_the_way):
-                continue
-            new[in_the_way, old] = True
-            new_score = scorer.score(new)
-        new_cost = scorer.cost(new_score)
-        if new_cost <= cost or rng.random() < math.exp((cost - new_cost) / temperature):
-            plan, score, cost = new, new_score, new_cost
-            if cost < best_cost:
-                best, best_score, best_cost = plan, score, cost
-    return best, best_score
+        temperature = heat * (0.08 / heat) ** (elapsed / seconds)
+        chain = single_periods and rng.random() < CHAINS
+        step = exchange(work, rng) if chain else move_one(work, rng, temperature)
+        if step is None:
+            continue
+        cost, found = work.try_plan(*step)
+        if cost > work.cost and rng.random() >= math.exp((work.cost - cost) / temperature):
+            continue
+        if not work.allowed(*step):
+            continue
+        work.take(found)
+        if cost < best_cost:
+            best, best_cost = work.plan, cost
+    return best, scorer.score(best)
 
 
 def solve(scorer: Scorer, seconds: float, seed: int = 0, count: int = 50):

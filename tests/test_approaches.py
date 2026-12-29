@@ -5,6 +5,7 @@ import re
 import numpy as np
 import pytest
 
+from tests.test_lengths import PROBLEM
 from timetabler import approach_a, approach_b
 from timetabler.csp import CSP
 from timetabler.instance import load_ctt
@@ -70,3 +71,30 @@ def test_three_different_options_reach_the_page(problem, tmp_path):
     write_report(page, options)
     data = json.loads(re.search(r'json">(.*?)</script>', page.read_text("utf-8"), re.S)[1])
     assert len(data["options"]) == 3 and len(data["options"][0]["lectures"]) == 160
+
+
+@pytest.mark.parametrize("long_lessons", [False, True])
+def test_steps_of_local_search_agree_with_the_full_score(problem, long_lessons, tmp_path):
+    """The quick bookkeeping must match scoring from scratch, for good and bad steps."""
+    inst, model = problem
+    if long_lessons:
+        (tmp_path / "long.ctt").write_text(PROBLEM)
+        inst = load_ctt(tmp_path / "long.ctt")
+        model = WeekModel(build_network(), inst.slots, inst.periods_per_lecture)
+    scorer, rng = Scorer(inst, model, 500), np.random.default_rng(2)
+    work = approach_a.Working(scorer, CSP(inst).solve(random.Random(2), seconds=10))
+    seen = {True: 0, False: 0}
+    for i in range(300):
+        chain = i % 2 and not long_lessons
+        step = approach_a.exchange(work, rng) if chain else approach_a.move_one(work, rng, 50.0)
+        if step is None:
+            continue
+        cost, found = work.try_plan(*step)
+        score = scorer.score(step[0])
+        fine = work.allowed(*step)
+        assert fine == (score.violations == 0)
+        seen[fine] += 1
+        if fine:
+            assert cost == pytest.approx(scorer.cost(score))
+            work.take(found)
+    assert seen[True] > 20 and (long_lessons or seen[False] > 5)
