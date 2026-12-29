@@ -14,10 +14,12 @@ Good to know:
 
 - Anyone with the link can use the app. It offers a table for own lessons and the benchmark problems,
   because `data/college/` is not on GitHub.
-- Every change pushed to `main` updates the online app.
+- Every change pushed to `main` updates the online app. If it still shows the old
+  version, choose **Manage app**, the three dots, **Reboot app**.
 - The app sleeps after 12 hours without visitors. Anyone can wake it with one
   click, so open it shortly before you present it.
 - The server gives an app at most 2 CPU cores (stated by Streamlit in February
-  2024). The four searches share them, so the same search time finds slightly
-  worse timetables than a laptop does. Use a longer search time online.
+  2024) and slows it down for a while when it computes a lot. The app therefore runs
+  only two searches side by side there, and finds slightly worse timetables than a
+  laptop does in the same time.
 - One search runs at a time. A second visitor waits for the first to finish.

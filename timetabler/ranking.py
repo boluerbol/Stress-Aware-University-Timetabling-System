@@ -16,6 +16,7 @@ from .stress import WeekModel, reasons
 from .timetable import Timetable, assign_rooms, find_clashes, itc_penalties
 
 STRESS_WEIGHT = 500.0  # default: 1 point of stress (of 100) is worth 5 penalty points
+ONLINE = Path("/mount/src")  # where Streamlit Community Cloud keeps its apps
 MIN_DIFFERENCE = 0.15  # share of lectures that must differ between two options
 FIRST = 0.4  # share of the time for both approaches on their own (less for small problems)
 # Share of the time that is left, how many timetables to continue from, how freely to accept worse ones.
@@ -56,8 +57,11 @@ def cores() -> int:
     """How many searches to run side by side.
 
     On a server the machine may have many cores while this app may use only two,
-    which Linux writes into a file.
+    which Linux writes into a file. Streamlit's free server slows an app down that
+    computes a lot, so there it is only two: one search for each approach.
     """
+    if ONLINE.exists():
+        return 2
     count = os.cpu_count() or 2
     try:
         quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()
