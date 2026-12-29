@@ -114,7 +114,8 @@ app's usual importance of 10, teachers only on their current days:
 - With 12 of 13 changed assumptions about stress, it stays calmer than the timetable
   in use. If long days do not matter, it is 0.2 points worse.
 - Results differ a little from run to run. Another run in the app had 22 late days and
-  a stress of 55.8. It starts with 2 minutes for this problem, because 10 seconds are not enough.
+  a stress of 55.8. A run on a laptop had 17 late days and a stress of 56.5, with 17
+  classes calmer and 17 worse. So the earlier days are a clear gain, and the lower stress is small. It starts with 2 minutes for this problem, because 10 seconds are not enough.
 
 **Calm as the only goal.** Every option passed the independent clash checker, and so did the current
 timetable. Runs of 120 seconds on 29 December 2026, with all ten features of
