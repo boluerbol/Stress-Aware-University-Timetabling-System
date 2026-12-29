@@ -18,6 +18,10 @@ from .csp import CSP
 from .scoring import VIOLATION, WORST_SHARE, Score, Scorer
 
 CHAINS = 0.5  # share of the steps that swap a chain of lectures
+# Lessons of different lengths cannot swap places. There, this share of the steps makes room instead.
+MAKE_ROOM = 0.8
+IN_THE_WAY = 6  # most lessons that one such step moves out of the way
+LONG_HEAT = 6  # such a step changes more at once, so the search must accept larger losses
 
 
 class Working:
@@ -30,12 +34,14 @@ class Working:
     def __init__(self, scorer: Scorer, plan: np.ndarray):
         self.scorer, self.inst = scorer, scorer.inst
         self.plan = plan
-        self.busy, self.hard = scorer.patterns(plan)
-        self.stress = scorer.model.stress(self.busy, self.hard)
-        self.isolated = scorer.isolated[self.busy].sum(axis=1)
+        rows, n = np.arange(len(scorer.members)), scorer.groups
+        busy, hard = scorer.patterns(plan, rows)
+        self.stress = scorer.model.stress(busy[:n], hard[:n])
+        self.isolated = scorer.isolated[busy[:n]].sum(axis=1)
+        self.comfort = scorer.comfort_of(rows, busy)  # also has the teachers, if gaps matter
         self.missing = np.array([self._missing_days(plan, c) for c in range(len(plan))])
         self.unseated = np.array([self._unseated(plan, p) for p in range(plan.shape[1])])
-        self.cost = self._cost(self.stress, self.isolated, self.missing, self.unseated)
+        self.cost = self._cost(self.stress, self.isolated, self.comfort, self.missing, self.unseated)
 
     def _missing_days(self, plan, c) -> int:
         used = plan[c].reshape(self.inst.days, self.inst.slots).any(axis=1).sum()
@@ -50,9 +56,9 @@ class Working:
             total += int(np.maximum(sizes - capacities[: len(sizes)], 0).sum())
         return total
 
-    def _cost(self, stress, isolated, missing, unseated) -> float:
+    def _cost(self, stress, isolated, comfort, missing, unseated) -> float:
         together = (1 - WORST_SHARE) * stress.mean() + WORST_SHARE * stress.max()
-        return float(self.scorer.stress_weight * together + 2 * isolated.sum()
+        return float(self.scorer.stress_weight * together + 2 * isolated.sum() + comfort.sum()
                      + 5 * missing.sum() + unseated.sum())
 
     def allowed(self, plan: np.ndarray, changed, periods) -> bool:
@@ -73,23 +79,26 @@ class Working:
 
     def try_plan(self, plan: np.ndarray, changed, periods):
         """The cost of a changed plan and what to store if it is taken."""
-        curricula = self.scorer.curricula_of
-        groups = np.unique(np.concatenate([curricula[c] for c in changed])).astype(int)
-        busy, hard = self.scorer.patterns(plan, groups)
-        stress, isolated = self.stress.copy(), self.isolated.copy()
+        weeks = self.scorer.weeks_of
+        rows = np.unique(np.concatenate([weeks[c] for c in changed])).astype(int)
+        busy, hard = self.scorer.patterns(plan, rows)
+        stress, isolated, comfort = self.stress.copy(), self.isolated.copy(), self.comfort.copy()
         missing, unseated = self.missing.copy(), self.unseated.copy()
-        if len(groups):
-            stress[groups] = self.scorer.model.stress(busy, hard)
-            isolated[groups] = self.scorer.isolated[busy].sum(axis=1)
+        n = int((rows < self.scorer.groups).sum())  # the groups come before the teachers
+        if n:
+            stress[rows[:n]] = self.scorer.model.stress(busy[:n], hard[:n])
+            isolated[rows[:n]] = self.scorer.isolated[busy[:n]].sum(axis=1)
+        comfort[rows] = self.scorer.comfort_of(rows, busy)
         for c in changed:
             missing[c] = self._missing_days(plan, c)
         for p in periods:
             unseated[p] = self._unseated(plan, p)
-        cost = self._cost(stress, isolated, missing, unseated)
-        return cost, (plan, stress, isolated, missing, unseated, cost)
+        cost = self._cost(stress, isolated, comfort, missing, unseated)
+        return cost, (plan, stress, isolated, comfort, missing, unseated, cost)
 
     def take(self, found) -> None:
-        self.plan, self.stress, self.isolated, self.missing, self.unseated, self.cost = found
+        (self.plan, self.stress, self.isolated, self.comfort, self.missing, self.unseated,
+         self.cost) = found
 
 
 def move_one(work: Working, rng, temperature: float):
@@ -150,6 +159,44 @@ def exchange(work: Working, rng):
     return new, [*side[a], *side[b]], [a, b]
 
 
+def make_room(work: Working, rng, temperature: float):
+    """Put one lesson anywhere, and give every lesson in the way there the best free place.
+
+    Gives up if one of them has no place without a clash.
+    """
+    scorer, inst = work.scorer, work.inst
+    new = work.plan.copy()
+    c = int(rng.integers(len(new)))
+    old = int(rng.choice(np.flatnonzero(new[c])))
+    new[c, old] = False
+    free = ~inst.blocked[c] & (inst.occupied(new)[c] == 0)
+    free[old] = False
+    if not free.any():
+        return None
+    target = int(rng.choice(np.flatnonzero(free)))
+    starts = np.arange(inst.periods)
+    overlap = (starts < target + inst.lengths[c]) & (starts + inst.lengths[:, None] > target)
+    in_the_way = new & overlap & inst.clash[c][:, None]
+    if scorer.apart is not None:  # lessons that must not be on the same day
+        in_the_way |= new & (starts // inst.slots == target // inst.slots) & inst.apart[c][:, None]
+    homeless = np.argwhere(in_the_way).tolist()
+    if len(homeless) > IN_THE_WAY:
+        return None
+    new[in_the_way] = False
+    new[c, target] = True
+    changed, periods = {c}, {old, target}
+    # The longest lessons first, because they have the fewest places.
+    for k, was in sorted(homeless, key=lambda x: (-inst.lengths[x[0]], rng.random())):
+        costs = scorer.placement_costs(new, k)
+        place = int(np.argmin(costs + rng.exponential(temperature, len(costs))))
+        if costs[place] >= VIOLATION:
+            return None
+        new[k, place] = True
+        changed.add(k)
+        periods |= {was, place}
+    return new, sorted(changed), sorted(periods)
+
+
 def improve(scorer: Scorer, plan: np.ndarray, rng, seconds: float,
             heat: float = 2.5) -> tuple[np.ndarray, Score]:
     """Local search with simulated annealing.
@@ -160,11 +207,17 @@ def improve(scorer: Scorer, plan: np.ndarray, rng, seconds: float,
     work = Working(scorer, plan)
     best, best_cost = plan, work.cost
     single_periods = scorer.inst.lengths.max() == 1
+    if not single_periods:
+        heat *= LONG_HEAT
     start = time.perf_counter()
     while (elapsed := time.perf_counter() - start) < seconds:
         temperature = heat * (0.08 / heat) ** (elapsed / seconds)
-        chain = single_periods and rng.random() < CHAINS
-        step = exchange(work, rng) if chain else move_one(work, rng, temperature)
+        if single_periods and rng.random() < CHAINS:
+            step = exchange(work, rng)
+        elif not single_periods and rng.random() < MAKE_ROOM:
+            step = make_room(work, rng, temperature)
+        else:
+            step = move_one(work, rng, temperature)
         if step is None:
             continue
         cost, found = work.try_plan(*step)

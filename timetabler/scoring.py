@@ -12,7 +12,14 @@ from .instance import Instance
 from .stress import WeekModel, hard_courses
 
 VIOLATION = 1_000_000.0  # one broken hard rule outweighs everything else
+LATE, WAIT = 500.0, 100.0  # cost of late days and of gaps, for each step of importance
 WORST_SHARE = 0.25  # weight of the worst-off group, the rest is the average
+
+
+def teachers(inst: Instance) -> list[str]:
+    """Everyone who teaches a group. A lesson without students is a booked room."""
+    taught = inst.membership.any(axis=0)
+    return sorted({t for c, real in zip(inst.courses, taught) if real for t in (c.teacher, *c.co_teachers)})
 
 
 @dataclass
@@ -21,6 +28,7 @@ class Score:
     mean_stress: float  # average over the student groups, 0 to 1
     worst_stress: float  # the group that is worst off
     penalty: float  # ITC-2007 soft penalty, except room stability
+    comfort: float = 0.0  # cost of late days and of gaps, 0 if nobody asked for this
 
     @property
     def stress(self) -> float:
@@ -28,37 +36,70 @@ class Score:
 
 
 class Scorer:
-    """cost = 1,000,000 x broken rules + stress_weight x stress + ITC penalty"""
+    """cost = 1,000,000 x broken rules + stress_weight x stress + ITC penalty + comfort
+
+    Comfort holds two wishes that the stress model does not know:
+
+    going home early   for every group, the mean over the days of (last slot / slots) to the power of 5.
+                       So one very late day costs more than two that end a little later.
+    short gaps         for every group and every teacher, gap x (1 + gap) / 4 per day, where
+                       gap is the free time between their lessons, counted in lectures.
+                       So one long wait costs more than two short ones.
+    """
 
     def __init__(self, inst: Instance, model: WeekModel, stress_weight: float):
         self.inst, self.model, self.stress_weight = inst, model, stress_weight
         self.hard = hard_courses(inst)
         self.lectures = np.array([c.lectures for c in inst.courses])
         self.min_days = np.array([c.min_days for c in inst.courses])
-        self.curricula_of = [np.flatnonzero(m) for m in inst.membership.T]
+        self.groups = len(inst.membership)
+        # The weeks we look at: one row for every group, and one for every teacher if gaps matter.
+        weeks = inst.membership
+        self.teachers = teachers(inst)
+        if inst.short_gaps:
+            weeks = np.vstack([weeks, [[t in (c.teacher, *c.co_teachers) for c in inst.courses]
+                                       for t in self.teachers]]).astype(np.int64)
+        self.weeks_of = [np.flatnonzero(m) for m in weeks.T]
         # float32 because NumPy multiplies float tables much faster than integers.
-        self.members = inst.membership.astype(np.float32)
+        self.members = weeks.astype(np.float32)
         self.clash = inst.clash.astype(np.float32)
         self.apart = inst.apart.astype(np.float32) if inst.apart.any() else None
         self.bits = (1 << np.arange(inst.slots)).astype(np.float32)
         patterns = np.arange(1 << inst.slots)
         self.isolated = np.bitwise_count(patterns & ~(patterns << 1) & ~(patterns >> 1)).astype(int)
+        self.ends = np.array([f"{p:b}"[::-1].rfind("1") + 1 for p in patterns])  # slots until the last lesson
+        gap = model.gaps / inst.periods_per_lecture
+        waiting = WAIT * inst.short_gaps * gap * (1 + gap) / 4
+        late = LATE * inst.home_early * (self.ends / inst.slots) ** 5 / inst.days
+        # Cost of one day, for a group and for a teacher.
+        self.comfort = np.stack([(waiting + late) / self.groups, waiting / max(1, len(self.teachers))])
 
-    def patterns(self, plan: np.ndarray, curricula=slice(None)) -> tuple[np.ndarray, np.ndarray]:
-        """Two curriculum x day tables of slot patterns: all lectures, hard lectures."""
-        members, plan = self.members[curricula], self.inst.occupied(plan)
+    def patterns(self, plan: np.ndarray, rows=None, running=None) -> tuple[np.ndarray, np.ndarray]:
+        """Two week x day tables of slot patterns: all lectures, hard lectures. Without `rows`, all groups.
+
+        Whoever already has inst.occupied(plan) can pass it as `running` to save time.
+        """
+        rows = slice(self.groups) if rows is None else rows
+        members = self.members[rows]
+        plan = self.inst.occupied(plan) if running is None else running
         shape = (-1, self.inst.days, self.inst.slots)
         return tuple(
             (((m @ plan) > 0).reshape(shape).astype(np.float32) @ self.bits).astype(np.int64)
             for m in (members, members * self.hard)
         )
 
-    def _group_cost(self, busy, hard):
-        """Cost per student group of its week, in the units of the objective."""
-        cost = 2.0 * self.isolated[busy].sum(axis=-1)
+    def _week_cost(self, rows, busy, hard):
+        """Cost of the week of each group and teacher in `rows`, in the units of the objective."""
+        group = rows < self.groups
+        cost = self.comfort_of(rows, busy)
+        busy, hard = busy[..., group, :], hard[..., group, :]
+        cost[..., group] += 2.0 * self.isolated[busy].sum(axis=-1)
         if self.stress_weight:
-            cost += self.stress_weight * self.model.stress(busy, hard) / len(self.members)
+            cost[..., group] += self.stress_weight * self.model.stress(busy, hard) / self.groups
         return cost
+
+    def comfort_of(self, rows, busy) -> np.ndarray:
+        return self.comfort[(rows >= self.groups).astype(int)[:, None], busy].sum(axis=-1)
 
     def room_problems(self, plan: np.ndarray) -> np.ndarray:
         """For each period, how many lectures cannot get a large enough room."""
@@ -72,15 +113,18 @@ class Scorer:
             problems += np.maximum(plan[courses].sum(axis=0) - len(capacities), 0)
         return problems
 
-    def violations_if_placed(self, plan: np.ndarray, c: int) -> np.ndarray:
+    def violations_if_placed(self, plan: np.ndarray, c: int, running=None) -> np.ndarray:
         """For each period, the hard rules broken by a lecture of c starting there."""
-        others = self.inst.occupied(plan)[self.inst.clash[c]].sum(axis=0)
+        running = self.inst.occupied(plan) if running is None else running
+        others = self.clash[c] @ running
         others = self.during(others, c)
         if self.apart is not None:
             # Lessons on the same day that must not be. A lesson does not count itself.
             others = others + np.repeat(self.apart[c] @ self.per_day(plan), self.inst.slots)
             if self.inst.apart[c, c]:
                 others = others - plan[c]
+        if self.inst.rooms_fixed:
+            return others + self.inst.blocked[c]
         without, with_c = plan.copy(), plan.copy()
         without[c], with_c[c] = False, True
         rooms = self.room_problems(with_c) - self.room_problems(without)
@@ -111,9 +155,10 @@ class Scorer:
     def placement_costs(self, plan: np.ndarray, c: int) -> np.ndarray:
         """For each period, the cost of adding one lecture of course c there."""
         inst = self.inst
-        own = self.during(inst.occupied(plan)[c], c)
-        cost = VIOLATION * (self.violations_if_placed(plan, c) + 10.0 * own)
-        busy, hard = self.patterns(plan, self.curricula_of[c])
+        running = inst.occupied(plan)
+        own = self.during(running[c], c)
+        cost = VIOLATION * (self.violations_if_placed(plan, c, running) + 10.0 * own)
+        busy, hard = self.patterns(plan, self.weeks_of[c], running)
         if len(busy):
             # One copy of the affected weeks for every period we could choose.
             period = np.arange(inst.periods)
@@ -124,7 +169,7 @@ class Scorer:
             new_hard = np.repeat(hard[None], inst.periods, axis=0)
             if self.hard[c]:
                 new_hard[period, :, day] |= bit[:, None]
-            cost += self._group_cost(new_busy, new_hard).sum(axis=1)
+            cost += self._week_cost(self.weeks_of[c], new_busy, new_hard).sum(axis=1)
         used = plan[c].reshape(inst.days, inst.slots).any(axis=1)
         if used.sum() < self.min_days[c]:
             cost += 5 * np.repeat(used, inst.slots)
@@ -142,7 +187,10 @@ class Scorer:
         violations += (plan & inst.blocked).sum() + self.room_problems(plan).sum()
         violations += np.abs(plan.sum(axis=1) - self.lectures).sum()
 
-        busy, hard = self.patterns(plan)
+        rows = np.arange(len(self.members))
+        busy, hard = self.patterns(plan, rows)
+        comfort = self.comfort_of(rows, busy).sum()
+        busy, hard = busy[: self.groups], hard[: self.groups]
         stress = self.model.stress(busy, hard)
         days_used = plan.reshape(len(plan), inst.days, inst.slots).any(axis=2).sum(axis=1)
         unseated = 0
@@ -156,7 +204,22 @@ class Scorer:
             + 5 * np.maximum(self.min_days - days_used, 0).sum()
             + unseated
         )
-        return Score(int(violations), float(stress.mean()), float(stress.max()), float(penalty))
+        return Score(int(violations), float(stress.mean()), float(stress.max()), float(penalty),
+                     float(comfort))
 
     def cost(self, s: Score) -> float:
-        return VIOLATION * s.violations + self.stress_weight * s.stress + s.penalty
+        return VIOLATION * s.violations + self.stress_weight * s.stress + s.penalty + s.comfort
+
+    def day_ends(self, plan: np.ndarray) -> np.ndarray:
+        """group x day: the number of the last slot with a lesson, 0 on a free day."""
+        return self.ends[self.patterns(plan)[0]]
+
+    def gaps(self, plan: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Free slots between lessons in a week, for every group and for every teacher."""
+        running = self.inst.occupied(plan)
+        weeks = (self.inst.membership, np.array([[t in (c.teacher, *c.co_teachers) for c in self.inst.courses]
+                                                 for t in self.teachers]).reshape(-1, len(plan)))
+        return tuple(
+            self.model.gaps[(((w.astype(np.float32) @ running) > 0).reshape(-1, self.inst.days, self.inst.slots)
+                             @ self.bits).astype(np.int64)].sum(axis=1)
+            for w in weeks)

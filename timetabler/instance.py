@@ -54,6 +54,9 @@ class Instance:
     different_days: list[tuple[str, str]] = field(default_factory=list)
     hard_subjects: set[str] | None = None  # chosen by a person, see stress.hard_courses
     lunch_after: int = 0  # slots before the lunch break, 0 without one
+    # Two wishes a person may have beside a calm week, each from 0 (off) upwards. See scoring.py.
+    home_early: float = 0.0  # groups should finish their days early
+    short_gaps: float = 0.0  # groups and teachers should not wait between lessons
 
     # Tables derived from the fields above, used by the solvers.
     membership: np.ndarray = field(init=False)  # curriculum x course, 0/1
@@ -61,6 +64,7 @@ class Instance:
     blocked: np.ndarray = field(init=False)  # course x period, True if no lesson may start
     apart: np.ndarray = field(init=False)  # course x course, True if never on the same day
     lengths: np.ndarray = field(init=False)
+    longer: list[np.ndarray] = field(init=False)  # the lessons of more than 1, 2, ... periods
     rooms_fixed: bool = field(init=False)  # rooms are given for the whole problem
     sizes: np.ndarray = field(init=False)
     capacities: np.ndarray = field(init=False)  # largest room first
@@ -87,6 +91,7 @@ class Instance:
         for a, b in self.different_days:
             self.apart[index[a], index[b]] = self.apart[index[b], index[a]] = True
         self.lengths = np.array([c.length for c in self.courses])
+        self.longer = [np.flatnonzero(self.lengths > k) for k in range(1, self.lengths.max())]
         self.rooms_fixed = any(c.fixed_rooms for c in self.courses)
         if self.lengths.max() > 1 and not self.rooms_fixed:
             raise ValueError("Lessons longer than one period need FIXED_ROOMS")
@@ -142,8 +147,7 @@ class Instance:
     def occupied(self, starts: np.ndarray) -> np.ndarray:
         """From when lessons start to how many lessons of a course run in each period."""
         busy = starts.astype(np.float32)
-        for k in range(1, self.lengths.max()):
-            longer = self.lengths > k
+        for k, longer in enumerate(self.longer, 1):
             busy[longer, k:] += starts[longer, :-k]
         return busy
 

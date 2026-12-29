@@ -86,6 +86,8 @@ def move(plan: np.ndarray, course: int, old: int, new: int) -> np.ndarray:
 def best_move(scorer: Scorer, plan: np.ndarray, tries: int = 40) -> Move | None:
     """The single move that lowers stress the most, or None if no move does.
 
+    A move must not make days end later or gaps longer, if the person asked for that.
+
     A quick estimate ranks all moves of all lessons, then the most promising
     ones get the full score.
     """
@@ -98,9 +100,12 @@ def best_move(scorer: Scorer, plan: np.ndarray, tries: int = 40) -> Move | None:
         for new in np.argsort(-gains)[:3]:
             if new != old and costs[new] < 1e6:
                 estimates.append((float(gains[new]), int(c), int(old), int(new)))
-    best, now = None, scorer.score(plan).stress
+    best, start = None, scorer.score(plan)
+    now = start.stress
     for _, c, old, new in sorted(estimates, reverse=True)[:tries]:
         score = scorer.score(move(plan, c, old, new))
+        if score.comfort > start.comfort + 1e-9:
+            continue
         if score.violations == 0 and score.stress < (best.stress if best else now) - 1e-6:
             best = Move(c, old, new, score.stress)
     return best
