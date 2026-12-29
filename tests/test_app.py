@@ -14,12 +14,16 @@ def test_generate_shows_three_options():
     page = AppTest.from_file(str(DATA.parent.parent / "app.py"), default_timeout=60).run()
     assert not page.exception and not page.metric
     page.sidebar.selectbox[0].set_value("comp01")
+    page.run()
+    page.sidebar.multiselect[0].set_value(["c0001"])
     page.sidebar.slider[1].set_value(5)
     page.sidebar.button[0].click().run()
     assert not page.exception
     assert len(page.metric) == 3
     scores = [float(m.value) for m in page.metric]
     assert scores == sorted(scores)
+    result = page.session_state["result"]["timetables"]["Option 1"]
+    assert result.timetable.instance.hard_subjects == {"c0001"}
     page.radio[0].set_value("Option 3").run()  # results survive another click
     assert not page.exception and len(page.metric) == 3
 

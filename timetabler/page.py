@@ -13,7 +13,7 @@ from .instance import load_ctt
 from .ranking import Option, generate, make_option, top_options
 from .report import DAY_NAMES
 from .scoring import Scorer
-from .stress import WeekModel, build_network
+from .stress import WeekModel, build_network, hard_courses, subject, usual_hard_subjects
 from .timetable import read_solution
 
 # data/college is not on GitHub. docs/COLLEGE.md says how to make its files.
@@ -26,9 +26,13 @@ APPROACHES = {
 }
 
 
-def cell_text(course: str, room: str) -> str:
+def readable(name: str) -> str:
     """Names such as TechnicalEnglish_1 are split so that they fit a narrow column."""
-    text = re.sub(r"(?<=[a-z])(?=[A-Z])|_", " ", course)
+    return re.sub(r"(?<=[a-z])(?=[A-Z])|_", " ", name)
+
+
+def cell_text(course: str, room: str) -> str:
+    text = readable(course)
     rooms = room.split(" + ")
     if len(rooms) > 2:
         return f"{text}, {len(rooms)} rooms"
@@ -39,6 +43,7 @@ def week_grid(option: Option, group: str) -> pd.DataFrame:
     """One group's week: a row per slot, a column per day."""
     inst = option.timetable.instance
     length = {c.id: c.length for c in inst.courses if c.id in inst.curricula[group]}
+    hard = {c.id for c, is_hard in zip(inst.courses, hard_courses(inst)) if is_hard}
     grid = pd.DataFrame(
         "",
         index=[f"Slot {i}" for i in range(1, inst.slots + 1)],
@@ -46,7 +51,8 @@ def week_grid(option: Option, group: str) -> pd.DataFrame:
     )
     for p in option.timetable.placements:
         for slot in range(p.slot, p.slot + length.get(p.course, 0)):
-            grid.iloc[slot, p.day] = cell_text(p.course, p.room)
+            text = cell_text(p.course, p.room)
+            grid.iloc[slot, p.day] = f"● {text}" if p.course in hard else text
     return grid
 
 
@@ -68,14 +74,23 @@ def show_week(option: Option, group: str) -> None:
     if (periods := option.timetable.instance.periods_per_lecture) > 1:
         st.caption(f"These counts are in lectures of {periods} slots.")
     st.table(week_grid(option, group))
+    st.caption("● marks a hard subject.")
 
 
 def problems() -> dict[str, Path]:
     return {p.stem: p for folder in FOLDERS for p in sorted(folder.glob("*.ctt"))}
 
 
-def search(path: Path, points: int, seconds: int) -> dict:
+@st.cache_data
+def subjects(path: Path) -> tuple[list[str], list[str]]:
+    """All subjects of a problem, and those that usually count as hard."""
     inst = load_ctt(path)
+    return sorted({subject(c.id) for c in inst.courses}), sorted(usual_hard_subjects(inst))
+
+
+def search(path: Path, points: int, seconds: int, hard: list[str] | None = None) -> dict:
+    inst = load_ctt(path)
+    inst.hard_subjects = None if hard is None else set(hard)
     model = WeekModel(build_network(), inst.slots, inst.periods_per_lecture)
     weight = 100.0 * points  # the score runs from 0 to 1 inside the program
     candidates = generate(inst, model, seconds, stress_weight=weight)
@@ -100,6 +115,17 @@ def main() -> None:
 
     with st.sidebar:
         problem = st.selectbox("Problem", list(problems()))
+        everything, usual = subjects(problems()[problem])
+        hard = st.multiselect(
+            "Hard subjects",
+            everything,
+            usual,
+            format_func=readable,
+            key=f"hard-{problem}",
+            help="Hard lectures in a row, on the same day or late in the day raise the workload "
+            "score. The first choice is a guess from the names. Benchmark problems have only "
+            "codes, so there it is the courses with 5 or more lectures a week.",
+        )
         points = st.slider(
             "Importance of low stress",
             0,
@@ -115,7 +141,7 @@ def main() -> None:
                 search_lock(),
                 st.spinner(f"Searching for {seconds} seconds"),
             ):
-                st.session_state.result = search(problems()[problem], points, seconds)
+                st.session_state.result = search(problems()[problem], points, seconds, hard)
 
     result = st.session_state.get("result")
     if result is None:
