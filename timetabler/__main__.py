@@ -7,7 +7,7 @@ from pathlib import Path
 from .instance import load_ctt
 from .ranking import STRESS_WEIGHT, generate, top_options
 from .report import write_report
-from .stress import WeekModel, build_network
+from .stress import WeekModel
 
 
 def main() -> int:
@@ -32,7 +32,7 @@ def main() -> int:
         print(f"Error: {error}", file=sys.stderr)
         return 1
 
-    model = WeekModel(build_network(), inst.slots, inst.periods_per_lecture)
+    model = WeekModel.of(inst)
     print(f"{inst.name}: {len(inst.courses)} courses, searching for {args.seconds:g} s")
     candidates = generate(inst, model, args.seconds, args.seed, args.stress_weight)
     options = top_options(inst, model, candidates, stress_weight=args.stress_weight)

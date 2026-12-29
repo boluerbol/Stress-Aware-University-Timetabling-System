@@ -110,6 +110,9 @@ node "overload", which leads to stress (low, moderate, high).
 | Hard lectures in the last third of the day, per week | none, 1-2, 3 or more |
 | Days with a single lecture | none, 1, 2 or more |
 
+If the day has a lunch break, it counts as a real break: lectures before and after
+it are neither "in a row" nor back to back. The benchmark problems have no lunch break.
+
 The proposal had the first five. The author asked for more weight on hard
 subjects in a row and on big gaps, and for other patterns that any student would
 call tiring. So hard pairs now count more, and the last five rows were added on

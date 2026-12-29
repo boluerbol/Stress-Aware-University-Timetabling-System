@@ -9,10 +9,10 @@ from timetabler.scoring import Scorer
 from timetabler.stress import WeekModel, build_network
 
 
-@pytest.mark.parametrize("unit", [1, 2])
-def test_limit_equals_the_best_of_all_weeks(unit):
+@pytest.mark.parametrize("unit, lunch", [(1, 0), (2, 0), (1, 2)])
+def test_limit_equals_the_best_of_all_weeks(unit, lunch):
     """Small enough to try every week: 2 days with 4 slots."""
-    model = WeekModel(build_network(), 4, unit)
+    model = WeekModel(build_network(), 4, unit, lunch)
     limits = WeekLimits(model, 2)
     best: dict = {}
     for busy in itertools.product(range(16), repeat=2):

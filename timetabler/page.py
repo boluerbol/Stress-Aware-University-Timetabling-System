@@ -19,7 +19,6 @@ from .stress import (
     FEATURES,
     Parameters,
     WeekModel,
-    build_network,
     hard_courses,
     subject,
     usual_hard_subjects,
@@ -77,7 +76,7 @@ def search_lock() -> threading.Lock:
 def search(inst: Instance, importance: int, seconds: float, params: Parameters = Parameters(),
            in_use: Path | None = None) -> dict:
     """Runs both approaches. Everything the control room needs comes back in one dictionary."""
-    model = WeekModel(build_network(params), inst.slots, inst.periods_per_lecture)
+    model = WeekModel.of(inst, params)
     weight = 100.0 * importance  # the score runs from 0 to 1 inside the program
     candidates = generate(inst, model, seconds, stress_weight=weight)
     options = top_options(inst, model, candidates, stress_weight=weight)
@@ -142,8 +141,11 @@ def clock_inputs(box, first: str, minutes: int, pause: int, key: str) -> tuple[s
     return f"{start:%H:%M}", int(minutes), int(pause)
 
 
-def show_times(times: list[str]) -> None:
-    st.caption("Times of a day: " + ", ".join(f"slot {i} {t}" for i, t in enumerate(times, 1)) + ".")
+def show_times(times: list[str], lunch_after: int = 0) -> None:
+    parts = [f"slot {i} {t}" for i, t in enumerate(times, 1)]
+    if lunch := builder.lunch_time(times, lunch_after):
+        parts.insert(lunch_after, f"lunch {lunch}")
+    st.caption("Times of a day: " + ", ".join(parts) + ".")
 
 
 def lessons_step() -> tuple[str, builder.Draft | None, Path | None, list[str], list[str]]:
@@ -166,7 +168,7 @@ def lessons_step() -> tuple[str, builder.Draft | None, Path | None, list[str], l
         if times is None:
             st.write("This problem has no clock times. Set them as you like. They change nothing in the search.")
             times = builder.slot_times(*clock_inputs(st.container(), "08:30", 80, 10, name), slots)
-        show_times(times)
+        show_times(times, load_ctt(known[name]).lunch_after)
         return name, None, known[name], hard, times
 
     if "draft" not in st.session_state:
@@ -234,8 +236,15 @@ def lessons_step() -> tuple[str, builder.Draft | None, Path | None, list[str], l
         days = a.number_input("Days", 1, 6, draft.days, key=f"days-{version}")
         slots = b.number_input("Lessons a day", 2, 10, draft.slots, key=f"slots-{version}")
         clock = clock_inputs(st.container(), draft.first_lesson, draft.minutes, draft.pause, version)
-    edited = builder.Draft(lessons, teachers, rooms, int(days), int(slots), *clock)
-    show_times(edited.times())
+        a, b = st.columns(2)
+        lunch_after = a.number_input("Lunch after slot", 0, 10, draft.lunch_after, key=f"lunch-{version}",
+                                     help="0 means no lunch break. Lunch counts as a real break: lessons before "
+                                     "and after it are not in a row.")
+        lunch_minutes = b.number_input("Lunch minutes", 10, 180, draft.lunch_minutes, 5,
+                                       key=f"lunch-minutes-{version}", disabled=lunch_after == 0)
+    edited = builder.Draft(lessons, teachers, rooms, int(days), int(slots), *clock,
+                           int(lunch_after), int(lunch_minutes))
+    show_times(edited.times(), edited.lunch_after)
     save.download_button("Save my lists", builder.to_excel(edited), "my-lessons.xlsx",
                          icon=":material/save:", on_click="ignore")
     return "My timetable", edited, None, [], edited.times()
@@ -450,7 +459,7 @@ def control_room() -> None:
                     "Choose and save in Excel",
                     builder.timetable_excel(
                         builder.views(option.timetable.placements, inst, hard, readable),
-                        inst.days, result["times"]),
+                        inst.days, result["times"], inst.lunch_after),
                     f"{result['name']}-{name}.xlsx".lower().replace(" ", "-"),
                     key=f"save-{name}", width="stretch", on_click="ignore", icon=":material/download:")
 
@@ -487,7 +496,7 @@ def control_room() -> None:
     with left:
         # A new key after every move, so that the board starts with nothing in hand.
         moved = look.board(tiles(result, option, weeks[who]), DAY_NAMES[: inst.days], result["times"],
-                           key=f"board-{result['id']}-{shown}-{who}-{len(result['past'])}")
+                           inst.lunch_after, key=f"board-{result['id']}-{shown}-{who}-{len(result['past'])}")
         if moved and moved["new"] in calm_after(result, option, moved["course"], moved["old"]):
             play(result, coach.move(option.plan, moved["course"], moved["old"], moved["new"]))
             st.rerun()

@@ -141,7 +141,7 @@ def main() -> None:
     args = parser.parse_args()
     inst = builder.build(builder.example()) if args.problem == "example" else load_ctt(args.problem)
     params = Parameters()
-    scorer = Scorer(inst, WeekModel(build_network(params), inst.slots), args.stress_weight)
+    scorer = Scorer(inst, WeekModel.of(inst, params), args.stress_weight)
     ours = top_options(inst, scorer.model, generate(inst, scorer.model, 10, stress_weight=args.stress_weight),
                        stress_weight=args.stress_weight)
     start = min(ours, key=lambda o: scorer.cost(o.score))

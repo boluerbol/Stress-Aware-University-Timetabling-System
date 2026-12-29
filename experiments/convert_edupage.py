@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 DAYS, SLOTS, PERIODS_PER_LECTURE = 5, 10, 2
+LUNCH_AFTER = 5  # the page shows 50 minutes between periods 5 and 6
 
 
 @dataclass(frozen=True)
@@ -141,7 +142,7 @@ def convert(folder: Path) -> None:
             "Name": "College" if file == "college.ctt" else "College-current-teacher-days",
             "Courses": len(rows), "Rooms": len(room_size), "Days": DAYS, "Periods_per_day": SLOTS,
             "Curricula": len(members), "Constraints": len(unavailable),
-            "Periods_per_lecture": PERIODS_PER_LECTURE,
+            "Periods_per_lecture": PERIODS_PER_LECTURE, "Lunch_after_period": LUNCH_AFTER,
         }
         sections = {
             "COURSES": rows,

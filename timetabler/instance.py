@@ -8,8 +8,9 @@ Four optional sections go beyond that format. A real timetable needed them:
     DIFFERENT_DAYS   <course> <course>       never on the same day; a course named
                                              twice has at most one lesson a day
 
-and one optional header line, Periods_per_lecture: how many short periods make
-one lecture for the stress model (1 if absent).
+and two optional header lines. Periods_per_lecture: how many short periods make
+one lecture for the stress model (1 if absent). Lunch_after_period: how many
+periods of a day come before the lunch break (0 or absent: no lunch break).
 """
 
 from dataclasses import dataclass, field
@@ -52,6 +53,7 @@ class Instance:
     periods_per_lecture: int = 1
     different_days: list[tuple[str, str]] = field(default_factory=list)
     hard_subjects: set[str] | None = None  # chosen by a person, see stress.hard_courses
+    lunch_after: int = 0  # slots before the lunch break, 0 without one
 
     # Tables derived from the fields above, used by the solvers.
     membership: np.ndarray = field(init=False)  # curriculum x course, 0/1
@@ -200,6 +202,7 @@ def load_ctt(path) -> Instance:
         expected = [int(header[k]) for k in ("Courses", "Rooms", "Curricula", "Constraints")]
         days, slots = int(header["Days"]), int(header["Periods_per_day"])
         per_lecture = int(header.get("Periods_per_lecture", 1))
+        lunch_after = int(header.get("Lunch_after_period", 0))
     except (KeyError, IndexError) as error:
         raise ValueError(f"{path} is not a valid .ctt file: {error!r}") from error
 
@@ -220,4 +223,4 @@ def load_ctt(path) -> Instance:
         if int(r[1]) != len(r) - 2:
             raise ValueError(f"{path}: curriculum {r[0]} has the wrong number of courses")
     return Instance(header["Name"], days, slots, courses, rooms, curricula, unavailable,
-                    per_lecture, different_days)
+                    per_lecture, different_days, lunch_after=lunch_after)

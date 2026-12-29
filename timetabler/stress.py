@@ -162,7 +162,8 @@ class WeekModel:
     each overload state, weighted by how likely the state is.
     """
 
-    def __init__(self, net: BayesianNetwork, slots: int, periods_per_lecture: int = 1):
+    def __init__(self, net: BayesianNetwork, slots: int, periods_per_lecture: int = 1, lunch_after: int = 0):
+        """`lunch_after`: how many slots come before the lunch break, 0 if there is none."""
         self.unit = periods_per_lecture
         patterns = np.arange(1 << slots)
         bits = (patterns[:, None] >> np.arange(slots)) & 1
@@ -171,20 +172,31 @@ class WeekModel:
         last = slots - 1 - bits[:, ::-1].argmax(axis=1)
         self.gaps = np.where(self.lectures > 0, last - first + 1 - self.lectures, 0)
         self.edges = bits[:, 0] + bits[:, -1]
+        # Lunch is a real break, so teaching before and after it is not "in a row".
+        morning = patterns & ((1 << lunch_after) - 1)
+        halves = [morning, patterns - morning]
         # Neighbouring lectures: every unbroken run of n lectures holds n - 1 pairs.
-        runs = np.bitwise_count(patterns & ~(patterns >> 1)).astype(int)
-        self.pairs = np.maximum(self.in_lectures(self.lectures) - runs, 0)
+        self.pairs = sum(
+            np.maximum(self.in_lectures(np.bitwise_count(half).astype(int))
+                       - np.bitwise_count(half & ~(half >> 1)).astype(int), 0)
+            for half in halves)
         # Without its free ends, a day such as 0110010 is 11001: gaps are the runs of
         # zeros in it, and unbroken teaching is the runs of ones.
         days = [f"{p:b}".strip("0") for p in patterns]
         self.biggest_gap = np.array([max(map(len, d.split("1"))) for d in days])
-        self.longest_run = np.array([max(map(len, d.split("0"))) for d in days])
+        self.longest_run = np.max([[max(map(len, f"{p:b}".split("0"))) for p in half] for half in halves], axis=0)
         # Late is the last third of the day, rounded up: slots 4 and 5 of 5.
         self.late = bits[:, 2 * slots // 3 :].sum(axis=1)
         self.limits = [np.array(limits[1:]) for _, limits in FEATURES.values()]
 
         per_state = [stress_score(net.query("Stress", {"Overload": o})) for o in OVERLOAD]
         self.table = net.nodes["Overload"].table @ np.array(per_state)
+
+    @classmethod
+    def of(cls, inst: Instance, params: Parameters | None = None) -> "WeekModel":
+        """The model for one problem."""
+        net = build_network(params or Parameters())
+        return cls(net, inst.slots, inst.periods_per_lecture, inst.lunch_after)
 
     def in_lectures(self, periods: np.ndarray) -> np.ndarray:
         return (2 * periods + self.unit) // (2 * self.unit)

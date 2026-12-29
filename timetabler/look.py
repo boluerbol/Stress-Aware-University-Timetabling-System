@@ -4,6 +4,8 @@ from html import escape
 
 import streamlit as st
 
+from .builder import lunch_time
+
 # Subject colours, bright enough to read on the dark tiles.
 TILES = ["#5fe0ff", "#ffc35c", "#7df0b2", "#c3a6ff", "#ff9d8a", "#8fb8ff", "#f3e27a", "#ff9fd0",
          "#6fe8dc", "#d0ee7d", "#ffb27a", "#c5d5e0"]
@@ -175,6 +177,8 @@ BOARD_CSS = """
 .head, .time { text-align: center; padding: 6px 2px; }
 .head { font: 600 17px "Exo 2", sans-serif; color: #4fdcff; }
 .time { align-self: center; font-size: 13px; font-weight: 500; white-space: nowrap; color: #a9c9d8; }
+.lunch { grid-column: 1 / -1; padding: 7px; border: 1px dashed #2b5a72; border-radius: 4px; text-align: center;
+  font-size: 14px; font-weight: 600; color: #ffb547; }
 .time b { display: block; font-size: 14.5px; color: #dcf1fa; }
 .cell { position: relative; display: grid; gap: 4px; min-height: 70px; padding: 3px; border-radius: 4px; border: 0; font: inherit; color: inherit;
   background: rgb(14 38 55 / .6); box-shadow: inset 0 0 0 1px #15364a; }
@@ -217,6 +221,7 @@ export default function (component) {
     board.append(make("div"));
     data.days.forEach((d) => board.append(make("div", "head", d)));
     data.times.forEach((time, slot) => {
+      if (data.lunch && slot === data.lunchAfter) board.append(make("div", "lunch", `Lunch ${data.lunch}`));
       const label = make("div", "time", time);
       label.prepend(make("b", "", `Slot ${slot + 1}`));
       board.append(label);
@@ -282,13 +287,14 @@ export default function (component) {
 """
 
 
-def board(lessons: list[dict], days: list[str], times: list[str], key: str):
+def board(lessons: list[dict], days: list[str], times: list[str], lunch_after: int, key: str):
     """The week as tiles. Returns {"course", "old", "new"} when a lesson was moved."""
     # Registered on every run, because a new session needs it as well.
     component = st.components.v2.component(
         "timetable_board", html='<div id="root"></div>', css=BOARD_CSS, js=BOARD_JS
     )
-    data = {"lessons": lessons, "days": days, "times": times}
+    data = {"lessons": lessons, "days": days, "times": times,
+            "lunchAfter": lunch_after, "lunch": lunch_time(times, lunch_after)}
     return component(key=key, data=data, on_move_change=lambda: None).move
 
 

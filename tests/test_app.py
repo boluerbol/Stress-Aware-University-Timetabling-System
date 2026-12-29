@@ -26,7 +26,7 @@ def test_a_teacher_gets_three_timetables_and_can_play():
     assert list(result["timetables"]) == ["Option 1", "Option 2", "Option 3"]
     assert [o.score.stress for o in options] == sorted(o.score.stress for o in options)
     usual = builder.build(builder.example())
-    assert result["scorer"].model.table.max() > app.WeekModel(app.build_network(), usual.slots).table.max()
+    assert result["scorer"].model.table.max() > app.WeekModel.of(usual).table.max()
     assert page.session_state["step"] == app.STEPS[2]
 
     # Ask the coach on the least calm option, follow the tip if there is one, and undo it.

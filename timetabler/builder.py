@@ -32,16 +32,20 @@ class Draft:
     first_lesson: str = "08:30"
     minutes: int = 80
     pause: int = 10
+    lunch_after: int = 0  # slots before the lunch break, 0 without one
+    lunch_minutes: int = 50
 
     def times(self) -> list[str]:
         """When each lesson of the day starts and ends."""
-        return slot_times(self.first_lesson, self.minutes, self.pause, self.slots)
+        return slot_times(self.first_lesson, self.minutes, self.pause, self.slots,
+                          self.lunch_after, self.lunch_minutes)
 
 
-def slot_times(first: str, minutes: int, pause: int, slots: int) -> list[str]:
-    """ "08:30-09:50" and so on, one for each slot of a day."""
+def slot_times(first: str, minutes: int, pause: int, slots: int, lunch_after=0, lunch_minutes=0) -> list[str]:
+    """ "08:30-09:50" and so on, one for each slot of a day. Lunch takes the place of one break."""
     hour, minute = map(int, first.split(":"))
-    starts = [hour * 60 + minute + i * (minutes + pause) for i in range(slots)]
+    starts = [hour * 60 + minute + i * (minutes + pause)
+              + (lunch_minutes - pause if 0 < lunch_after <= i else 0) for i in range(slots)]
     return [f"{clock(s)}-{clock(s + minutes)}" for s in starts]
 
 
@@ -245,6 +249,7 @@ def build(draft: Draft) -> Instance:
             curricula.setdefault(g, []).append(course.id)
         unavailable += [(course.id, d, s) for d, s in sorted(off.get(r.teacher, ()))]
     inst = Instance("My timetable", draft.days, draft.slots, courses, _rooms(draft), curricula, unavailable)
+    inst.lunch_after = draft.lunch_after if draft.lunch_after < draft.slots else 0
     inst.hard_subjects = {r.subject for r in rows if r.hard}
     return inst
 
@@ -282,7 +287,8 @@ def to_excel(draft: Draft) -> bytes:
                                     for n, s, t in draft.rooms[ROOMS].itertuples(index=False) if text(n)]])
     _write(book, "Week", [["Setting", "Value"], ["Days", draft.days], ["Lessons a day", draft.slots],
                           ["First lesson", draft.first_lesson], ["Minutes", draft.minutes],
-                          ["Break", draft.pause]])
+                          ["Break", draft.pause], ["Lunch after slot", draft.lunch_after],
+                          ["Lunch minutes", draft.lunch_minutes]])
     return _bytes(book)
 
 
@@ -324,7 +330,8 @@ def from_excel(file) -> Draft:
     if {"Setting", "Value"} <= set(sheets.get("Week", ())):
         week = dict(zip(sheets["Week"]["Setting"], sheets["Week"]["Value"]))
         limits = {"Days": ("days", 1, 6), "Lessons a day": ("slots", 2, 10),
-                  "Minutes": ("minutes", 20, 180), "Break": ("pause", 0, 60)}
+                  "Minutes": ("minutes", 20, 180), "Break": ("pause", 0, 60),
+                  "Lunch after slot": ("lunch_after", 0, 10), "Lunch minutes": ("lunch_minutes", 10, 180)}
         for name, (attribute, low, high) in limits.items():
             if name in week:
                 setattr(draft, attribute, min(high, max(low, number(week[name]))))
@@ -368,7 +375,14 @@ def views(placements, inst: Instance, hard: set[str], readable) -> list[View]:
     return [by_group, by_teacher, by_room]
 
 
-def timetable_excel(all_views: list[View], days: int, times: list[str]) -> bytes:
+def lunch_time(times: list[str], lunch_after: int) -> str:
+    """From the end of the slot before lunch to the start of the next one, or "" without lunch."""
+    if not 0 < lunch_after < len(times):
+        return ""
+    return f"{times[lunch_after - 1].split('-')[1]}-{times[lunch_after].split('-')[0]}"
+
+
+def timetable_excel(all_views: list[View], days: int, times: list[str], lunch_after: int = 0) -> bytes:
     """A workbook to print or send: one sheet per kind, with one week under the other."""
     book = Workbook()
     for view in all_views:
@@ -379,6 +393,8 @@ def timetable_excel(all_views: list[View], days: int, times: list[str]) -> bytes
                 for s in range(slot, slot + length):
                     entry = f"{title}\n{detail}"
                     week[s][day + 1] = "\n".join(filter(None, [week[s][day + 1], entry]))
+            if lunch := lunch_time(times, lunch_after):
+                week.insert(lunch_after, [f"Lunch\n{lunch}"])
             rows += [[f"{view.kind} {name}"], ["", *DAY_NAMES[:days]], *week, []]
         _write(book, f"{view.kind}s", rows)
     return _bytes(book)

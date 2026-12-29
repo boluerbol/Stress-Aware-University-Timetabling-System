@@ -25,7 +25,7 @@ from timetabler.ranking import (
 )
 from timetabler.report import write_report
 from timetabler.scoring import Scorer
-from timetabler.stress import WeekModel, build_network, variations
+from timetabler.stress import WeekModel, variations
 from timetabler.timetable import read_solution
 
 FEATURE_NAMES = ["longest day", "idle", "first/last slot", "days", "hard pairs",
@@ -46,7 +46,7 @@ def main() -> None:
     args = parser.parse_args()
 
     inst = load_ctt(args.folder / f"{args.problem}.ctt")
-    model = WeekModel(build_network(), inst.slots, inst.periods_per_lecture)
+    model = WeekModel.of(inst)
     scorer = Scorer(inst, model, args.stress_weight)
     current = make_option(scorer, "current", read_solution(args.folder / "current.sol", inst))
     if args.stress_aware_a:
@@ -78,7 +78,7 @@ def main() -> None:
 
     print("\nStress of option 1 minus current, with changed assumptions:")
     for name, params in variations().items():
-        other = Scorer(inst, WeekModel(build_network(params), inst.slots, inst.periods_per_lecture), 0)
+        other = Scorer(inst, WeekModel.of(inst, params), 0)
         gain = other.score(options[0].plan).stress - other.score(current.plan).stress
         print(f"  {name}: {gain * 100:+.1f}")
 
