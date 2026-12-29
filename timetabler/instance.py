@@ -49,6 +49,7 @@ class Instance:
     unavailable: list[tuple[str, int, int]]
     periods_per_lecture: int = 1
     different_days: list[tuple[str, str]] = field(default_factory=list)
+    hard_subjects: set[str] | None = None  # chosen by a person, see stress.hard_courses
 
     # Tables derived from the fields above, used by the solvers.
     membership: np.ndarray = field(init=False)  # curriculum x course, 0/1

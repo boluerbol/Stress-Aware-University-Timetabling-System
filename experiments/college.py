@@ -28,7 +28,9 @@ from timetabler.scoring import Scorer
 from timetabler.stress import WeekModel, build_network, variations
 from timetabler.timetable import read_solution
 
-FEATURE_NAMES = ["longest day", "idle", "first/last slot", "days", "hard pairs"]
+FEATURE_NAMES = ["longest day", "idle", "first/last slot", "days", "hard pairs",
+                 "biggest gap", "hard on a day", "in a row", "late hard",
+                 "single-lecture days"]
 
 
 def main() -> None:
