@@ -16,7 +16,6 @@ def main() -> int:
     )
     parser.add_argument("problem", type=Path, help="timetabling problem in .ctt format")
     parser.add_argument("--seconds", type=float, default=60, help="search time (default 60)")
-    parser.add_argument("--approach", choices=["A", "B", "AB"], default="AB")
     parser.add_argument(
         "--stress-weight",
         type=float,
@@ -35,9 +34,7 @@ def main() -> int:
 
     model = WeekModel(build_network(), inst.slots, inst.periods_per_lecture)
     print(f"{inst.name}: {len(inst.courses)} courses, searching for {args.seconds:g} s")
-    candidates = generate(
-        inst, model, args.seconds, args.seed, args.approach, args.stress_weight
-    )
+    candidates = generate(inst, model, args.seconds, args.seed, args.stress_weight)
     options = top_options(inst, model, candidates, stress_weight=args.stress_weight)
     if not options:
         print("No clash-free timetable found. Try a larger --seconds.", file=sys.stderr)

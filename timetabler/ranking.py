@@ -5,6 +5,7 @@ from concurrent.futures import ProcessPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
 from multiprocessing import get_context
+from pathlib import Path
 
 import numpy as np
 
@@ -16,7 +17,9 @@ from .timetable import Timetable, assign_rooms, find_clashes, itc_penalties
 
 STRESS_WEIGHT = 500.0  # default: 1 point of stress (of 100) is worth 5 penalty points
 MIN_DIFFERENCE = 0.15  # share of lectures that must differ between two options
-POPULATIONS = 2  # separate runs of B, because one run converges to one timetable
+FIRST = 0.4  # share of the time for both approaches on their own
+# Share of the time that is left, how many timetables to continue from, how freely to accept worse ones.
+ROUNDS = [(0.6, 4, 1.5), (0.4, 2, 1.0)]
 
 
 @dataclass
@@ -37,6 +40,27 @@ def difference(a: np.ndarray, b: np.ndarray) -> float:
 
 def _run(solve, inst, model, weight, seconds, seed, options):
     return solve(Scorer(inst, model, weight), seconds, seed, **options)
+
+
+def _polish(inst, model, weight, seconds, seed, plan, heat):
+    rng = np.random.default_rng(seed)
+    better, score = approach_a.improve(Scorer(inst, model, weight), plan, rng, seconds, heat)
+    return score, better
+
+
+def cores() -> int:
+    """How many searches to run side by side.
+
+    On a server the machine may have many cores while this app may use only two,
+    which Linux writes into a file.
+    """
+    count = os.cpu_count() or 2
+    try:
+        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()
+        count = min(count, round(int(quota) / int(period)))
+    except (OSError, ValueError):
+        pass  # not Linux, or no limit
+    return min(6, max(2, count))
 
 
 @contextmanager
@@ -61,24 +85,36 @@ def one_thread_each():
 
 
 def generate(inst: Instance, model: WeekModel, seconds: float, seed: int = 0,
-             approaches: str = "AB", stress_weight: float = STRESS_WEIGHT):
+             stress_weight: float = STRESS_WEIGHT, start=()):
     """Candidates as (approach, score, plan). Every run gets its own CPU core.
 
-    "A+" is approach A with the stress score in its local search, the stretch
-    goal of the proposal. It makes few timetables, so that each gets more time.
+    First both approaches search on their own, A with the stress score in its
+    local search ("A+", the stretch goal of the proposal). Then come two rounds in
+    which local search continues from the best timetables found by anyone. The last
+    round puts every core on the best two. With `start`, earlier candidates, the
+    search goes on from those and spends all its time on the two rounds.
     """
-    jobs = []
-    if "A" in approaches:
-        jobs.append(("A", approach_a.solve, 0.0, seed, {}))
-        if stress_weight:
-            jobs.append(("A+", approach_a.solve, stress_weight, seed + 1, {"count": 2}))
-    if "B" in approaches:
-        jobs += [("B", approach_b.solve, stress_weight, 1000 * seed + i, {}) for i in range(POPULATIONS)]
+    workers = cores()
+    solvers = [("A+" if stress_weight else "A", approach_a.solve, {"count": 1}), ("B", approach_b.solve, {})]
     # "spawn" is what Windows does. Using it everywhere avoids surprises there.
-    with one_thread_each(), ProcessPoolExecutor(len(jobs), mp_context=get_context("spawn")) as pool:
-        runs = [(name, pool.submit(_run, a, inst, model, w, seconds, s, options))
-                for name, a, w, s, options in jobs]
-        return [(name, score, plan) for name, run in runs for score, plan in run.result()]
+    with one_thread_each(), ProcessPoolExecutor(workers, mp_context=get_context("spawn")) as pool:
+        jobs = [(solvers[i % 2], 1000 * seed + i) for i in range(0 if start else workers)]
+        runs = [(name, pool.submit(_run, solve, inst, model, stress_weight, FIRST * seconds, s, options))
+                for (name, solve, options), s in jobs]
+        found = [*start, *((name, score, plan) for name, run in runs for score, plan in run.result())]
+        left = seconds if start else (1 - FIRST) * seconds
+        cost = Scorer(inst, model, stress_weight).cost
+        for turn, (share, starts, heat) in enumerate(ROUNDS, 1):
+            best: list[tuple] = []
+            for c in sorted(found, key=lambda c: cost(c[1])):
+                if len(best) < starts and all(difference(c[2], b[2]) >= MIN_DIFFERENCE for b in best):
+                    best.append(c)
+            runs = [(best[i % len(best)][0], pool.submit(
+                        _polish, inst, model, stress_weight, share * left, 1000 * seed + 100 * turn + i,
+                        best[i % len(best)][2], heat))
+                    for i in range(workers if best else 0)]
+            found += [(name, *run.result()) for name, run in runs]
+        return found
 
 
 def make_option(scorer: Scorer, name: str, plan: np.ndarray) -> Option:
