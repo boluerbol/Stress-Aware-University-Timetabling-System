@@ -21,7 +21,8 @@ If it is asleep, one click wakes it.
 
 ## What the app does
 
-1. **Lessons:** type your lessons, teachers, rooms and days off into tables, or
+1. **Lessons:** type your lessons, teachers, their free days and hours, and rooms
+   (also special ones, such as a computer lab) into tables, or
    open them from Excel. A ready-made competition problem works too.
 2. **Rules:** ten things that make a week stressful, each with a strength you can
    change.

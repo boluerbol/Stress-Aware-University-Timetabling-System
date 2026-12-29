@@ -215,8 +215,15 @@ number of groups in class at that time. The stress scan is a table of all groups
 and all ten reasons, in calm points.
 
 A teacher's own tables become a problem without a file (`builder.py`). Its
-limits: each lesson fills one place, any room with enough seats will do, and
-teachers can have days off but not single free hours.
+limits: each lesson fills one place, and a lesson can ask for only one type of room.
+
+- **Hours off** block single lessons for a teacher, days off block whole days.
+- **Special rooms:** a room with a type, such as Computers, is kept for the
+  lessons that ask for that type. Other lessons never use it, even if it is free.
+  This keeps the search simple. A room that should serve everyone has no type.
+
+The example has a computer lab. Its programming lessons share one teacher and
+never overlap, so the lab rules out no plan and the proof above still holds.
 
 ## Evaluation without a survey
 
