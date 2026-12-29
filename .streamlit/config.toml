@@ -3,3 +3,17 @@ gatherUsageStats = false
 
 [server]
 showEmailPrompt = false
+maxUploadSize = 5
+
+[theme]
+base = "light"
+primaryColor = "#d4372c"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#14213d"
+borderColor = "#c4dced"
+font = "Nunito:https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;900&display=swap, sans-serif"
+headingFont = "Nunito:https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;900&display=swap, sans-serif"
+headingFontWeights = [900, 900, 800]
+baseRadius = "0.9rem"
+buttonRadius = "0.9rem"

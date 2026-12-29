@@ -1,80 +1,49 @@
 """The page of the web app. app.py starts it."""
 
-import csv
-import io
 import re
 import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import pandas as pd
+import numpy as np
 import streamlit as st
 
-from .instance import load_ctt
+from . import builder, coach, look
+from .instance import Instance, load_ctt
 from .ranking import Option, generate, make_option, top_options
 from .report import DAY_NAMES
 from .scoring import Scorer
-from .stress import WeekModel, build_network, hard_courses, subject, usual_hard_subjects
+from .stress import (
+    FEATURES,
+    Parameters,
+    WeekModel,
+    build_network,
+    hard_courses,
+    subject,
+    usual_hard_subjects,
+    with_strengths,
+)
 from .timetable import read_solution
 
 # data/college is not on GitHub. docs/COLLEGE.md says how to make its files.
 FOLDERS = [Path(__file__).parent.parent / "data" / name for name in ("college", "itc2007")]
 APPROACHES = {
-    "A": "Approach A, constraint search",
-    "A+": "Approach A, stress-aware",
-    "B": "Approach B, genetic algorithm",
+    "A": "Constraint search",
+    "A+": "Constraint search that aims for calm",
+    "B": "Genetic algorithm",
     "current": "Made by the college",
+    "you": "Your own moves",
 }
+STEPS = ["1. Lessons", "2. Rules", "3. Play"]
+SPEEDS = {"Quick, 10 s": 10, "Good, 30 s": 30, "Best, 2 min": 120}
+STRENGTHS = {"Off": 0.0, "Weak": 0.5, "Usual": 1.0, "Strong": 2.0}
+MINE = "My version"
 
 
 def readable(name: str) -> str:
     """Names such as TechnicalEnglish_1 are split so that they fit a narrow column."""
     return re.sub(r"(?<=[a-z])(?=[A-Z])|_", " ", name)
-
-
-def cell_text(course: str, room: str) -> str:
-    text = readable(course)
-    rooms = room.split(" + ")
-    if len(rooms) > 2:
-        return f"{text}, {len(rooms)} rooms"
-    return f"{text}, room {room}" if room else text
-
-
-def week_grid(option: Option, group: str) -> pd.DataFrame:
-    """One group's week: a row per slot, a column per day."""
-    inst = option.timetable.instance
-    length = {c.id: c.length for c in inst.courses if c.id in inst.curricula[group]}
-    hard = {c.id for c, is_hard in zip(inst.courses, hard_courses(inst)) if is_hard}
-    grid = pd.DataFrame(
-        "",
-        index=[f"Slot {i}" for i in range(1, inst.slots + 1)],
-        columns=DAY_NAMES[: inst.days],
-    )
-    for p in option.timetable.placements:
-        for slot in range(p.slot, p.slot + length.get(p.course, 0)):
-            text = cell_text(p.course, p.room)
-            grid.iloc[slot, p.day] = f"● {text}" if p.course in hard else text
-    return grid
-
-
-def as_csv(option: Option) -> bytes:
-    length = {c.id: c.length for c in option.timetable.instance.courses}
-    text = io.StringIO()
-    writer = csv.writer(text, lineterminator="\r\n")
-    writer.writerow(["course", "day", "first slot", "slots", "room"])
-    for p in sorted(option.timetable.placements, key=lambda p: (p.day, p.slot, p.room)):
-        writer.writerow([p.course, DAY_NAMES[p.day], p.slot + 1, length[p.course], p.room])
-    return text.getvalue().encode("utf-8-sig")  # so that Excel reads it correctly
-
-
-def show_week(option: Option, group: str) -> None:
-    index = list(option.timetable.instance.curricula).index(group)
-    st.markdown(f"**Workload score of group {group}: {100 * option.group_stress[index]:.1f}**")
-    reasons = option.group_reasons[index]
-    st.write(f"Raised by {', '.join(reasons)}." if reasons else "Nothing in this week raises it.")
-    if (periods := option.timetable.instance.periods_per_lecture) > 1:
-        st.caption(f"These counts are in lectures of {periods} slots.")
-    st.table(week_grid(option, group))
-    st.caption("● marks a hard subject.")
 
 
 def problems() -> dict[str, Path]:
@@ -88,115 +57,379 @@ def subjects(path: Path) -> tuple[list[str], list[str]]:
     return sorted({subject(c.id) for c in inst.courses}), sorted(usual_hard_subjects(inst))
 
 
-def search(path: Path, points: int, seconds: int, hard: list[str] | None = None) -> dict:
-    inst = load_ctt(path)
-    inst.hard_subjects = None if hard is None else set(hard)
-    model = WeekModel(build_network(), inst.slots, inst.periods_per_lecture)
-    weight = 100.0 * points  # the score runs from 0 to 1 inside the program
-    candidates = generate(inst, model, seconds, stress_weight=weight)
-    options = top_options(inst, model, candidates, stress_weight=weight)
-    timetables = {f"Option {i}": o for i, o in enumerate(options, 1)}
-    in_use = path.with_name("current.sol")
-    if options and in_use.exists():
-        scorer = Scorer(inst, model, weight)
-        timetables["In use now"] = make_option(scorer, "current", read_solution(in_use, inst))
-    return {"problem": path.stem, "points": points, "timetables": timetables}
-
-
 @st.cache_resource
 def search_lock() -> threading.Lock:
     """Shared by all visitors. One search already uses every CPU core."""
     return threading.Lock()
 
 
-def main() -> None:
-    st.set_page_config(page_title="Stress-aware timetables", layout="wide")
-    st.title("Stress-aware timetables")
+def search(inst: Instance, importance: int, seconds: float, params: Parameters = Parameters(),
+           in_use: Path | None = None) -> dict:
+    """Runs both approaches. Everything the Play step needs comes back in one dictionary."""
+    model = WeekModel(build_network(params), inst.slots, inst.periods_per_lecture)
+    weight = 100.0 * importance  # the score runs from 0 to 1 inside the program
+    candidates = generate(inst, model, seconds, stress_weight=weight)
+    options = top_options(inst, model, candidates, stress_weight=weight)
+    timetables = {f"Option {i}": o for i, o in enumerate(options, 1)}
+    scorer = Scorer(inst, model, weight)
+    if options and in_use is not None and in_use.exists():
+        timetables["In use now"] = make_option(scorer, "current", read_solution(in_use, inst))
+    return {"scorer": scorer, "timetables": timetables, "past": [], "moves": {}, "tip": None}
 
-    with st.sidebar:
-        problem = st.selectbox("Problem", list(problems()))
-        everything, usual = subjects(problems()[problem])
+
+def with_progress(work, seconds: float) -> dict:
+    """Runs the search beside the page, so that a bar can show the time."""
+    bar = st.progress(0.0, "Waiting for another visitor's search to finish")
+    with search_lock(), ThreadPoolExecutor(1) as pool:
+        job, start = pool.submit(work), time.perf_counter()
+        while not job.done():
+            passed = time.perf_counter() - start
+            if passed < seconds:
+                message = f"Trying thousands of weeks, {seconds - passed:.0f} seconds left"
+            else:
+                message = "Checking the best ones for clashes"
+            bar.progress(min(0.99, passed / (seconds + 4)), message)
+            time.sleep(0.2)
+        result = job.result()
+    bar.empty()
+    return result
+
+
+# ---------------------------------------------------------------- 1. Lessons
+
+
+def load_draft(draft: builder.Draft) -> None:
+    """Shows other tables. New keys make Streamlit forget the edits of the old ones."""
+    st.session_state.draft = draft
+    st.session_state.version = st.session_state.get("version", 0) + 1
+
+
+def lessons_step() -> tuple[str, builder.Draft | None, Path | None, list[str]]:
+    source = st.segmented_control(
+        "What do you want to plan?", ["My own timetable", "A ready-made problem"],
+        default="My own timetable", required=True, key="source",
+    )
+    if source == "A ready-made problem":
+        known = problems()
+        name = st.selectbox("Problem", list(known), key="problem",
+                            help="Real university problems from a competition, ITC-2007.")
+        everything, usual = subjects(known[name])
         hard = st.multiselect(
-            "Hard subjects",
-            everything,
-            usual,
-            format_func=readable,
-            key=f"hard-{problem}",
-            help="Hard lectures in a row, on the same day or late in the day raise the workload "
-            "score. The first choice is a guess from the names. Benchmark problems have only "
+            "Hard subjects", everything, usual, format_func=readable, key=f"hard-{name}",
+            help="The first choice is a guess from the names. Competition problems have only "
             "codes, so there it is the courses with 5 or more lectures a week.",
         )
-        points = st.slider(
-            "Importance of low stress",
-            0,
-            20,
-            5,
-            help="How many points of the competition's own penalty one point of stress is "
-            "worth. At 0 the search ignores stress.",
-        )
-        seconds = st.slider("Search time in seconds", 5, 120, 30, step=5)
-        if st.button("Generate", type="primary", width="stretch"):
-            with (
-                st.spinner("Waiting for another visitor's search to finish"),
-                search_lock(),
-                st.spinner(f"Searching for {seconds} seconds"),
-            ):
-                st.session_state.result = search(problems()[problem], points, seconds, hard)
+        return name, None, known[name], hard
 
+    if "draft" not in st.session_state:
+        load_draft(builder.example())
+    draft, version = st.session_state.draft, st.session_state.version
+    st.write("This is an invented example. Change it, start empty, or bring your list from Excel.")
+    with st.container(horizontal=True, vertical_alignment="bottom"):
+        if st.button("Start empty", icon=":material/note_add:"):
+            load_draft(builder.empty())
+            st.rerun()
+        if st.button("Show the example", icon=":material/restart_alt:"):
+            load_draft(builder.example())
+            st.rerun()
+        with st.popover("Open an Excel file", icon=":material/upload_file:"):
+            st.write("Needs a sheet called Lessons with the columns Subject, Teacher, Groups and "
+                     "Lessons a week. The file you save here is a good template.")
+            file = st.file_uploader("Excel file", ["xlsx"], key=f"file-{version}")
+            if file is not None:
+                try:
+                    load_draft(builder.from_excel(file))
+                except ValueError as error:
+                    st.error(str(error))
+                else:
+                    st.rerun()
+        save = st.container(width="content")
+
+    lessons = st.data_editor(
+        draft.lessons, num_rows="dynamic", hide_index=True, width="stretch", key=f"lessons-{version}",
+        column_config={
+            "Subject": st.column_config.TextColumn(width="medium"),
+            "Groups": st.column_config.TextColumn(
+                help="Several groups with a comma between them sit in the same lesson.", width="medium"),
+            "Lessons a week": st.column_config.NumberColumn(min_value=1, max_value=20, step=1, default=1),
+            "Students": st.column_config.NumberColumn(min_value=0, max_value=2000, step=1, default=25),
+            "Hard": st.column_config.CheckboxColumn(
+                help="Hard lessons in a row or late in the day cost calm points.", default=False),
+        },
+    )
+    left, middle, right = st.columns(3)
+    with left:
+        st.subheader("Rooms")
+        rooms = st.data_editor(
+            draft.rooms, num_rows="dynamic", hide_index=True, width="stretch", key=f"rooms-{version}",
+            column_config={"Seats": st.column_config.NumberColumn(min_value=1, max_value=5000, step=1,
+                                                                  default=30)})
+    with middle:
+        st.subheader("Teachers' days off")
+        teachers = st.data_editor(
+            draft.teachers, num_rows="dynamic", hide_index=True, width="stretch",
+            key=f"teachers-{version}",
+            column_config={"Days off": st.column_config.MultiselectColumn(options=DAY_NAMES[:6])})
+    with right:
+        st.subheader("The week")
+        a, b = st.columns(2)
+        days = a.number_input("Days", 1, 6, draft.days, key=f"days-{version}")
+        slots = b.number_input("Lessons a day", 2, 10, draft.slots, key=f"slots-{version}")
+        minutes = a.number_input("Minutes each", 20, 180, draft.minutes, 5, key=f"minutes-{version}")
+        pause = b.number_input("Break", 0, 60, draft.pause, 5, key=f"pause-{version}")
+        hour, minute = map(int, draft.first_lesson.split(":"))
+        first = st.time_input("First lesson", f"{hour:02}:{minute:02}", key=f"first-{version}")
+    edited = builder.Draft(lessons, teachers, rooms, int(days), int(slots),
+                           f"{first:%H:%M}", int(minutes), int(pause))
+    save.download_button("Save my lists", builder.to_excel(edited), "my-lessons.xlsx",
+                         icon=":material/save:", on_click="ignore")
+    return "My timetable", edited, None, []
+
+
+def start_panel(name: str, draft, path, hard: list[str]) -> None:
+    left, right = st.columns(2)
+    speed = left.segmented_control("Search time", list(SPEEDS), default="Quick, 10 s", required=True,
+                                   key="speed")
+    importance = right.slider(
+        "Importance of calm", 0, 20, 10, key="importance",
+        help="The other goals are the competition's own: spread each course over the week, "
+        "no lonely lessons, enough seats. At 0 the search ignores stress.",
+    )
+    troubles = builder.check(draft) if draft else []
+    for trouble in troubles[:6]:
+        st.warning(trouble)
+    if not st.button("Create my timetable", type="primary", width="stretch", key="create",
+                     icon=":material/play_arrow:", disabled=bool(troubles)):
+        return
+    if draft:
+        inst, times, in_use = builder.build(draft), draft.times(), None
+    else:
+        inst = load_ctt(path)
+        inst.hard_subjects = set(hard)
+        times, in_use = [f"Slot {i}" for i in range(1, inst.slots + 1)], path.with_name("current.sol")
+    params = with_strengths({f: STRENGTHS[st.session_state.get(f"rule-{f}", "Usual")] for f in FEATURES})
+    seconds = SPEEDS[speed]
+    result = with_progress(lambda: search(inst, importance, seconds, params, in_use), seconds)
+    if not result["timetables"]:
+        st.error("No timetable without clashes was found. Try a longer search time, more rooms or "
+                 "fewer days off.")
+        return
+    st.session_state.result = result | {"name": name, "times": times, "id": time.time()}
+    st.session_state.pop("shown", None)
+    st.session_state.go = STEPS[2]
+    st.rerun()
+
+
+# ------------------------------------------------------------------ 2. Rules
+
+
+def rules_step() -> None:
+    st.subheader("What makes a week stressful?")
+    st.write(
+        "Each rule a week breaks raises the chance of an overloaded week, and with it the stress. "
+        "Change a strength if you see it differently. It counts from the next timetable you create."
+    )
+    for i, column in enumerate(st.columns(2, gap="large")):
+        with column:
+            for feature in list(FEATURES)[i::2]:
+                name, advice = coach.ADVICE[feature]
+                st.select_slider(f"**{name[0].upper() + name[1:]}**", list(STRENGTHS), "Usual",
+                                 key=f"rule-{feature}", help=advice)
+    st.caption(
+        "Only the effect of early lessons comes from a sleep study. The other strengths are common "
+        "sense, not measurements. No student was asked, so calm is a prediction of a rough model."
+    )
+
+
+# ------------------------------------------------------------------- 3. Play
+
+
+def badges(option: Option, result: dict) -> list[tuple[str, bool]]:
+    inst = option.timetable.instance
+    value = dict(zip(FEATURES, option.features.T))
+    goals = [
+        ("No long waits", value["BiggestGap"] <= 1),
+        ("Hard lessons apart", value["HardPairs"] == 0),
+        ("Room to breathe", value["LongestRun"] < 4),
+        ("A free day", value["CampusDays"] < inst.days),
+    ]
+    earned = [("No clashes", True)]
+    for name, reached in goals:
+        text = name if reached.all() else f"{name}: {reached.sum()} of {len(reached)} groups"
+        earned.append((text, bool(reached.all())))
+    if (now := result["timetables"].get("In use now")) and option is not now:
+        earned.append(("Calmer than the one in use", option.score.stress < now.score.stress))
+    return earned
+
+
+def play(result: dict, plan: np.ndarray) -> None:
+    """Shows a changed plan as "My version" and remembers the one before it."""
+    option = make_option(result["scorer"], "you", plan)  # raises if there is a clash
+    shown = st.session_state.shown
+    result["past"].append((result["timetables"].get(MINE), shown))
+    best = min(o.score.stress for n, o in result["timetables"].items() if n.startswith("Option"))
+    if option.score.stress < best - 1e-9 and not result.get("won"):
+        result["won"] = st.session_state.party = True
+    result["timetables"][MINE], result["tip"] = option, None
+    st.session_state.show = MINE
+
+
+def undo(result: dict) -> None:
+    before, shown = result["past"].pop()
+    if before is None:
+        del result["timetables"][MINE]
+    else:
+        result["timetables"][MINE] = before
+    result["tip"] = None
+    st.session_state.show = shown
+
+
+def calm_after(result: dict, option: Option, course: int, old: int) -> dict[int, float]:
+    """Free places of one lesson -> change in calm. Remembered, because it takes a moment."""
+    key = (option.plan.tobytes(), course, old)
+    if key not in result["moves"]:
+        scorer = result["scorer"]
+        now = coach.calm(scorer.model, option.score.stress)
+        result["moves"][key] = {
+            p: round(coach.calm(scorer.model, stress) - now, 1) + 0.0
+            for p, stress in coach.destinations(scorer, option.plan, course, old).items()
+        }
+    return result["moves"][key]
+
+
+def tiles(result: dict, option: Option, week: list[tuple]) -> list[dict]:
+    inst = option.timetable.instance
+    number = {c.id: i for i, c in enumerate(inst.courses)}
+    color = {s: look.TILES[i % len(look.TILES)]
+             for i, s in enumerate(dict.fromkeys(subject(c.id) for c in inst.courses))}
+    found = []
+    for cid, day, slot, length, title, detail, hard in week:
+        old = day * inst.slots + slot
+        found.append({
+            "course": number[cid], "old": old, "day": day, "slot": slot, "length": length,
+            "title": title, "detail": detail, "hard": hard, "color": color[subject(cid)],
+            "to": {str(p): gain for p, gain in calm_after(result, option, number[cid], old).items()},
+        })
+    return found
+
+
+def coach_panel(result: dict, option: Option, group: str | None) -> None:
+    scorer: Scorer = result["scorer"]
+    inst, model = scorer.inst, scorer.model
+    with st.container(border=True, key="coach"):
+        st.subheader("Coach")
+        if group:
+            index = list(inst.curricula).index(group)
+            level = coach.calm(model, option.group_stress[index])
+            busy, hard = scorer.patterns(option.plan)
+            causes = coach.causes(model, busy[index], hard[index])
+            if causes:
+                st.write(f"Group {group} has a calm level of {level:.0f}. These things cost the most:")
+                st.html(look.why([(f"{c.name[0].upper() + c.name[1:]} ({c.value})", c.points, c.advice)
+                                  for c in causes[:3]]))
+            else:
+                st.write(f"Group {group} has a calm level of {level:.0f}. Nothing in this week costs points.")
+        if st.button("Find the best move", key="tip", width="stretch", icon=":material/lightbulb:"):
+            with st.spinner("Trying every lesson in every place"):
+                result["tip"] = (option.plan, coach.best_move(scorer, option.plan))
+        if result["tip"] and result["tip"][0] is option.plan:
+            move = result["tip"][1]
+            if move is None:
+                st.write("No single move makes this timetable calmer.")
+            else:
+                place = [f"{DAY_NAMES[p // inst.slots]} {result['times'][p % inst.slots]}"
+                         for p in (move.old, move.new)]
+                gain = coach.calm(model, move.stress) - coach.calm(model, option.score.stress)
+                course = inst.courses[move.course].id
+                groups = ", ".join(g for g, members in inst.curricula.items() if course in members)
+                st.write(f"Move **{readable(subject(course))}** ({groups}) from {place[0]} to "
+                         f"{place[1]}. The whole timetable gets {gain:.1f} points calmer.")
+                if st.button("Do it", key="do-it", type="primary", width="stretch"):
+                    play(result, coach.move(option.plan, move.course, move.old, move.new))
+                    st.rerun()
+        st.caption("The coach reads the Bayesian network. It uses no outside service.")
+
+
+def play_step() -> None:
     result = st.session_state.get("result")
     if result is None:
-        st.write("Choose a problem and press Generate to get three timetables without clashes.")
+        st.write("Your three calmest timetables appear here. Go to the first step and press "
+                 "**Create my timetable**.")
         return
     timetables: dict[str, Option] = result["timetables"]
-    if not timetables:
-        st.error("No timetable without clashes was found. Try a longer search time.")
-        return
-
-    names = list(timetables)
-    inst = timetables[names[0]].timetable.instance
-    st.caption(
-        f"Results for {result['problem']} with importance {result['points']}. The workload score "
-        "runs from 0 to 100. It is advice from a rough model, not a measurement of stress."
-    )
+    scorer: Scorer = result["scorer"]
+    inst, model = scorer.inst, scorer.model
+    if st.session_state.pop("party", False):
+        st.balloons()
+        st.success("You beat the computer. Your version is calmer than its best option.")
     if inst.seats_short:
-        st.info(
-            f"The rooms of this problem cannot seat everyone. A room may be up to "
-            f"{inst.seats_short} seat too small."
-        )
+        st.info(f"The rooms cannot seat everyone. A room may be up to {inst.seats_short} seats too small.")
 
-    for column, (name, o) in zip(st.columns(len(names)), timetables.items()):
-        with column.container(border=True):
-            st.metric(f"{name}, workload score", f"{100 * o.score.stress:.1f}")
-            st.write(
-                f"Average group {100 * o.score.mean_stress:.1f}, "
-                f"worst-off group {100 * o.score.worst_stress:.1f}"
-            )
-            st.write(f"Competition penalty {sum(o.penalties.values())}")
-            st.write(APPROACHES[o.timetable.approach])
-            st.download_button(
-                "Choose and save as CSV",
-                as_csv(o),
-                f"{result['problem']}-{name.lower().replace(' ', '-')}.csv",
-                "text/csv",
-                key=f"save-{name}",
-                width="stretch",
-            )
+    hard = {c.id for c, is_hard in zip(inst.courses, hard_courses(inst)) if is_hard}
+    names = list(timetables)
+    # Two in a row keep their shape when "In use now" and "My version" join the three.
+    for row in range(0, len(names), 3):
+        for column, name in zip(st.columns(3), names[row : row + 3]):
+            option = timetables[name]
+            worst = coach.calm(model, option.score.worst_stress)
+            with column.container(border=True, height="stretch", key=f"card-{name}"):
+                st.html(look.medal(name, coach.calm(model, option.score.stress),
+                                   f"{APPROACHES[option.timetable.approach]}. Least calm group: {worst:.0f}",
+                                   badges(option, result)))
+                st.download_button(
+                    "Choose and save in Excel",
+                    builder.timetable_excel(
+                        builder.views(option.timetable.placements, inst, hard, readable),
+                        inst.days, result["times"]),
+                    f"{result['name']}-{name}.xlsx".lower().replace(" ", "-"),
+                    key=f"save-{name}", width="stretch", on_click="ignore", icon=":material/download:")
 
-    groups = list(inst.curricula)
-    group = st.selectbox(
-        "Student group", groups, index=int(timetables[names[0]].group_stress.argmax()),
-        help="Starts with the group that is worst off in option 1.",
+    if (wanted := st.session_state.pop("show", None)) in timetables:
+        st.session_state.shown = wanted
+    if st.session_state.get("shown") not in timetables:
+        st.session_state.shown = names[0]
+    st.subheader("Look closer and move lessons")
+    with st.container(horizontal=True, vertical_alignment="bottom"):
+        shown = st.segmented_control("Timetable", names, key="shown", required=True)
+        kinds = {v.kind: v for v in builder.views(timetables[shown].timetable.placements, inst, hard, readable)}
+        kind = st.segmented_control("Seen by", list(kinds), default="Group", key="kind", required=True)
+        weeks = kinds[kind].weeks
+        first = int(timetables[names[0]].group_stress.argmax()) if kind == "Group" else 0
+        who = st.selectbox(kind, list(weeks), index=first, key=f"who-{kind}-{result['id']}", width=260,
+                           help="Starts with the group that is least calm in option 1.")
+        if st.button("Undo", disabled=not result["past"], key="undo", icon=":material/undo:"):
+            undo(result)
+            st.rerun()
+    option = timetables[shown]
+    left, right = st.columns([2.6, 1], gap="medium")
+    with left:
+        # A new key after every move, so that the board starts with nothing in hand.
+        moved = look.board(tiles(result, option, weeks[who]), DAY_NAMES[: inst.days], result["times"],
+                           key=f"board-{result['id']}-{shown}-{who}-{len(result['past'])}")
+        if moved and moved["new"] in calm_after(result, option, moved["course"], moved["old"]):
+            play(result, coach.move(option.plan, moved["course"], moved["old"], moved["new"]))
+            st.rerun()
+    with right:
+        coach_panel(result, option, who if kind == "Group" else None)
+    st.caption(
+        f"Calm runs from 0 to 100, from the worst to the best week the model knows. {shown} has a "
+        f"stress score of {100 * option.score.stress:.1f} and a competition penalty of "
+        f"{sum(option.penalties.values())}. Calm is advice from a rough model, not a measurement."
     )
-    one, two = st.tabs(["One timetable", "Compare two"])
-    with one:
-        shown = st.radio("Timetable", names, horizontal=True)
-        show_week(timetables[shown], group)
-    with two:
-        if len(names) < 2:
-            st.write("There is only one option to show.")
-        else:
-            # The last one is the timetable in use now, when there is one.
-            for side, (column, default) in enumerate(zip(st.columns(2), (0, len(names) - 1))):
-                with column:
-                    shown = st.selectbox("Timetable", names, index=default, key=f"side-{side}")
-                    show_week(timetables[shown], group)
+
+
+def main() -> None:
+    st.set_page_config(page_title="Timetable Quest", page_icon=":material/calendar_month:", layout="wide",
+                       initial_sidebar_state="collapsed")
+    if "go" in st.session_state:
+        st.session_state.step = st.session_state.pop("go")
+    st.html(look.CSS)
+    if st.session_state.get("step") != STEPS[2]:  # there, the board is the picture
+        st.html(look.HERO)
+    lessons, rules, game = st.tabs(STEPS, key="step", on_change="rerun")
+    with rules:  # first, because the start panel reads the strengths
+        rules_step()
+    with lessons:
+        start_panel(*lessons_step())
+    with game:
+        play_step()

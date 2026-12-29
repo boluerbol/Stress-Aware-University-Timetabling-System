@@ -1,53 +1,95 @@
-import csv
-import io
-
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from tests.test_lengths import PROBLEM
 from tests.conftest import DATA
+from tests.test_lengths import PROBLEM
+from timetabler import builder, coach
 from timetabler import page as app
 from timetabler.instance import load_ctt
 
+APP = str(DATA.parent.parent / "app.py")
 
-def test_generate_shows_three_options():
-    page = AppTest.from_file(str(DATA.parent.parent / "app.py"), default_timeout=60).run()
-    assert not page.exception and not page.metric
-    page.sidebar.selectbox[0].set_value("comp01")
-    page.run()
-    page.sidebar.multiselect[0].set_value(["c0001"])
-    page.sidebar.slider[1].set_value(5)
-    page.sidebar.button[0].click().run()
+
+@pytest.fixture(autouse=True)
+def short_search(monkeypatch):
+    monkeypatch.setitem(app.SPEEDS, "Quick, 10 s", 3)
+
+
+def test_a_teacher_gets_three_timetables_and_can_play():
+    page = AppTest.from_file(APP, default_timeout=60).run()
+    assert not page.exception and "result" not in page.session_state
+    page.select_slider(key="rule-HardPairs").set_value("Strong")
+    page.button(key="create").click().run()
     assert not page.exception
-    assert len(page.metric) == 3
-    scores = [float(m.value) for m in page.metric]
-    assert scores == sorted(scores)
-    result = page.session_state["result"]["timetables"]["Option 1"]
-    assert result.timetable.instance.hard_subjects == {"c0001"}
-    page.radio[0].set_value("Option 3").run()  # results survive another click
-    assert not page.exception and len(page.metric) == 3
+    result = page.session_state["result"]
+    options = list(result["timetables"].values())
+    assert list(result["timetables"]) == ["Option 1", "Option 2", "Option 3"]
+    assert [o.score.stress for o in options] == sorted(o.score.stress for o in options)
+    usual = builder.build(builder.example())
+    assert result["scorer"].model.table.max() > app.WeekModel(app.build_network(), usual.slots).table.max()
+    assert page.session_state["step"] == app.STEPS[2]
+
+    # Ask the coach on the least calm option, follow the tip if there is one, and undo it.
+    page.session_state["shown"] = "Option 3"
+    page.run()
+    page.button(key="tip").click().run()
+    assert not page.exception and result["tip"]
+    if result["tip"][1]:
+        page.button(key="do-it").click().run()
+        assert not page.exception
+        assert result["timetables"][app.MINE].score.stress < options[2].score.stress
+        assert page.session_state["shown"] == app.MINE
+        page.button(key="undo").click().run()
+        assert not page.exception and app.MINE not in result["timetables"]
+        assert page.session_state["shown"] == "Option 3"
 
 
-def test_grid_and_csv_hold_the_whole_timetable():
-    options = list(app.search(DATA / "comp11.ctt", points=5, seconds=2)["timetables"].values())
-    inst = load_ctt(DATA / "comp11.ctt")
-    rows = list(csv.reader(io.StringIO(app.as_csv(options[0]).decode("utf-8-sig"))))
-    assert len(rows) == 1 + sum(c.lectures for c in inst.courses)
-    for group, members in inst.curricula.items():
-        cells = (app.week_grid(options[0], group) != "").sum().sum()
-        assert cells == sum(c.lectures for c in inst.courses if c.id in members)
+def test_ready_made_problem():
+    page = AppTest.from_file(APP, default_timeout=60).run()
+    page.session_state["source"] = "A ready-made problem"
+    page.run()
+    page.selectbox(key="problem").set_value("comp01").run()
+    page.multiselect(key="hard-comp01").set_value(["c0001"])
+    page.button(key="create").click().run()
+    assert not page.exception
+    result = page.session_state["result"]
+    assert result["scorer"].inst.hard_subjects == {"c0001"} and len(result["timetables"]) == 3
 
 
-def test_long_lessons_fill_every_slot_and_the_timetable_in_use_is_shown(tmp_path):
-    problem = tmp_path / "long.ctt"
+def test_mistakes_stop_the_start_button():
+    page = AppTest.from_file(APP, default_timeout=60).run()
+    page.session_state["draft"] = builder.empty()
+    page.session_state["version"] = 99
+    page.run()
+    assert page.button(key="create").disabled
+    assert page.warning[0].value == "Add at least one lesson."
+
+
+def test_tiles_show_the_whole_week_and_only_places_without_a_clash():
+    result = app.search(load_ctt(DATA / "comp11.ctt"), importance=5, seconds=2)
+    scorer, option = result["scorer"], result["timetables"]["Option 1"]
+    inst = scorer.inst
+    groups = builder.views(option.timetable.placements, inst, set(), str)[0]
+    for name, members in inst.curricula.items():
+        assert len(groups.weeks[name]) == sum(c.lectures for c in inst.courses if c.id in members)
+    now = coach.calm(scorer.model, option.score.stress)
+    for tile in app.tiles(result, option, groups.weeks[name]):
+        for place, gain in tile["to"].items():
+            score = scorer.score(coach.move(option.plan, tile["course"], tile["old"], int(place)))
+            assert score.violations == 0
+            assert gain == pytest.approx(coach.calm(scorer.model, score.stress) - now, abs=0.051)
+
+
+def test_long_lessons_and_the_timetable_in_use(tmp_path):
+    problem, current = tmp_path / "long.ctt", tmp_path / "current.sol"
     problem.write_text(PROBLEM)
-    (tmp_path / "current.sol").write_text("A r1 0 0\nA r1 1 3\nB r1 0 2\nC r2 0 2\nC r2 1 0\nD - 1 1\n")
+    current.write_text("A r1 0 0\nA r1 1 3\nB r1 0 2\nC r2 0 2\nC r2 1 0\nD - 1 1\n")
     # B is not allowed there, so the broken timetable must be refused, not shown.
     with pytest.raises(RuntimeError, match="current has a clash"):
-        app.search(problem, points=5, seconds=1)
+        app.search(load_ctt(problem), importance=5, seconds=1, in_use=current)
 
-    (tmp_path / "current.sol").unlink()
-    option = next(iter(app.search(problem, points=5, seconds=1)["timetables"].values()))
-    cells = app.week_grid(option, "q1").to_numpy().ravel().tolist()
-    assert cells.count("A, room r1") == 4 and cells.count("B, room r1") == 3
-    assert "D" in app.week_grid(option, "q2").to_numpy()  # no room given, none shown
+    result = app.search(load_ctt(problem), importance=5, seconds=1)
+    option = result["timetables"]["Option 1"]
+    groups = builder.views(option.timetable.placements, result["scorer"].inst, set(), str)[0]
+    lengths = {t["title"]: t["length"] for t in app.tiles(result, option, groups.weeks["q1"])}
+    assert lengths["A"] == 2 and lengths["B"] == 3

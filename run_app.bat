@@ -10,7 +10,7 @@ if not exist .venv\Scripts\python.exe goto nopython
 .venv\Scripts\python.exe -m streamlit run app.py --server.address localhost
 goto end
 :nopython
-echo Python was not found. Install Python 3.10 or newer from python.org, then try again.
+echo Python was not found. Install Python 3.11 or newer from python.org, then try again.
 goto end
 :failed
 echo The packages could not be installed. Check the internet connection and try again.
