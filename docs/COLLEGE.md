@@ -37,6 +37,16 @@ const names = JSON.stringify(Object.fromEntries(
 console.log(lessons); console.log(names);
 ```
 
+## What the page counts
+
+Checked again on 29 December 2026: the timetable had not changed.
+
+| | Names on the page | In our data | Why they differ |
+| --- | --- | --- | --- |
+| Classes | 37 | 35 | "prep school" has no lessons, and "booked" is not a class but reserved rooms |
+| Teachers | 74 | 72 | 2 have no lessons. One of the 72 is the entry "booked", so 71 are people |
+| Rooms | 42 | 36 | 5 are offices, and C007 has no lessons. The 36 are 28 classrooms, 7 labs and the sport hall |
+
 ## What the data shows and what we assumed
 
 | | Shown | What we do |
@@ -49,6 +59,7 @@ console.log(lessons); console.log(names);
 | When teachers are available | no | **Assumed:** only on the days they teach now (`college-days`), or always (`college`) |
 | Days a course should be spread over | no | **Assumed:** as many as now, and a class never has the same subject twice in a day (except in the 2 cases where it has now) |
 | Difficulty of courses | no | **Assumed:** 8 subjects are hard by their names, such as mathematics, physics, chemistry and programming |
+| 3 room bookings | yes | kept at their time |
 | 27 lessons without a time | no place | left out on both sides |
 
 One lecture in the stress model is two periods (80 minutes). **Assumed**, because
