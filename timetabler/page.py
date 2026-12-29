@@ -61,7 +61,9 @@ def subjects(path: Path) -> tuple[list[str], list[str]]:
 @st.cache_data
 def size_of(path: Path) -> tuple[int, ...]:
     inst = load_ctt(path)
-    teachers = {t for c in inst.courses for t in (c.teacher, *c.co_teachers)}
+    # A lesson without students is a booked room, and its "teacher" is no person.
+    taught = inst.membership.any(axis=0)
+    teachers = {t for c, real in zip(inst.courses, taught) if real for t in (c.teacher, *c.co_teachers)}
     return (sum(c.lectures for c in inst.courses), len(inst.curricula), len(teachers),
             len(inst.rooms), inst.days, inst.slots)
 
