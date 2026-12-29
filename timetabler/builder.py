@@ -132,6 +132,13 @@ def _rooms(draft: Draft) -> list[Room]:
     return [Room(text(n), number(s)) for n, s in draft.rooms[ROOMS].itertuples(index=False) if text(n)]
 
 
+def totals(draft: Draft) -> tuple[int, int, int, int]:
+    """Lessons, groups, teachers and rooms."""
+    rows = _rows(draft)
+    return (sum(r.lessons for r in rows), len({g for r in rows for g in r.groups}),
+            len({r.teacher for r in rows if r.teacher}), len(_rooms(draft)))
+
+
 def check(draft: Draft) -> list[str]:
     """Everything that makes a timetable impossible, in words a teacher can act on."""
     rows, rooms, off = _rows(draft), _rooms(draft), _days_off(draft)

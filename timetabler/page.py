@@ -35,7 +35,7 @@ APPROACHES = {
     "current": "Made by the college",
     "you": "Your own moves",
 }
-STEPS = ["1. Lessons", "2. Rules", "3. Play"]
+STEPS = ["1. Lessons", "2. Rules", "3. Control room"]
 SPEEDS = {"Quick, 10 s": 10, "Good, 30 s": 30, "Best, 2 min": 120}
 STRENGTHS = {"Off": 0.0, "Weak": 0.5, "Usual": 1.0, "Strong": 2.0}
 MINE = "My version"
@@ -57,6 +57,14 @@ def subjects(path: Path) -> tuple[list[str], list[str]]:
     return sorted({subject(c.id) for c in inst.courses}), sorted(usual_hard_subjects(inst))
 
 
+@st.cache_data
+def size_of(path: Path) -> tuple[int, ...]:
+    inst = load_ctt(path)
+    teachers = {t for c in inst.courses for t in (c.teacher, *c.co_teachers)}
+    return (sum(c.lectures for c in inst.courses), len(inst.curricula), len(teachers),
+            len(inst.rooms), inst.days, inst.slots)
+
+
 @st.cache_resource
 def search_lock() -> threading.Lock:
     """Shared by all visitors. One search already uses every CPU core."""
@@ -65,7 +73,7 @@ def search_lock() -> threading.Lock:
 
 def search(inst: Instance, importance: int, seconds: float, params: Parameters = Parameters(),
            in_use: Path | None = None) -> dict:
-    """Runs both approaches. Everything the Play step needs comes back in one dictionary."""
+    """Runs both approaches. Everything the control room needs comes back in one dictionary."""
     model = WeekModel(build_network(params), inst.slots, inst.periods_per_lecture)
     weight = 100.0 * importance  # the score runs from 0 to 1 inside the program
     candidates = generate(inst, model, seconds, stress_weight=weight)
@@ -241,7 +249,7 @@ def rules_step() -> None:
     )
 
 
-# ------------------------------------------------------------------- 3. Play
+# ----------------------------------------------------------- 3. Control room
 
 
 def badges(option: Option, result: dict) -> list[tuple[str, bool]]:
@@ -325,10 +333,13 @@ def coach_panel(result: dict, option: Option, group: str | None) -> None:
             causes = coach.causes(model, busy[index], hard[index])
             if causes:
                 st.write(f"Group {group} has a calm level of {level:.0f}. These things cost the most:")
+                spoken = " ".join(f"{c.name[0].upper() + c.name[1:]}. {c.advice}" for c in causes[:3])
                 st.html(look.why([(f"{c.name[0].upper() + c.name[1:]} ({c.value})", c.points, c.advice)
                                   for c in causes[:3]]))
             else:
                 st.write(f"Group {group} has a calm level of {level:.0f}. Nothing in this week costs points.")
+                spoken = "Nothing in this week costs points."
+            look.voice(f"Group {group} has a calm level of {level:.0f}. {spoken}")
         if st.button("Find the best move", key="tip", width="stretch", icon=":material/lightbulb:"):
             with st.spinner("Trying every lesson in every place"):
                 result["tip"] = (option.plan, coach.best_move(scorer, option.plan))
@@ -347,10 +358,19 @@ def coach_panel(result: dict, option: Option, group: str | None) -> None:
                 if st.button("Do it", key="do-it", type="primary", width="stretch"):
                     play(result, coach.move(option.plan, move.course, move.old, move.new))
                     st.rerun()
-        st.caption("The coach reads the Bayesian network. It uses no outside service.")
+        st.caption("The coach thinks with this project's own Bayesian network, not a chat service.")
 
 
-def play_step() -> None:
+def scan_table(result: dict, option: Option) -> str:
+    scorer = result["scorer"]
+    points = [{c.feature: c.points for c in coach.causes(scorer.model, busy, hard)}
+              for busy, hard in zip(*scorer.patterns(option.plan))]
+    rows = [(name[0].upper() + name[1:], [p.get(feature, 0.0) for p in points])
+            for feature, (name, _) in coach.ADVICE.items()]
+    return look.scan(list(scorer.inst.curricula), rows)
+
+
+def control_room() -> None:
     result = st.session_state.get("result")
     if result is None:
         st.write("Your three calmest timetables appear here. Go to the first step and press "
@@ -411,6 +431,10 @@ def play_step() -> None:
             st.rerun()
     with right:
         coach_panel(result, option, who if kind == "Group" else None)
+    with st.container(border=True, key="scan"):
+        st.subheader("Stress scan")
+        st.write("Every group at once. The number is what each reason costs in calm points.")
+        st.html(scan_table(result, option))
     st.caption(
         f"Calm runs from 0 to 100, from the worst to the best week the model knows. {shown} has a "
         f"stress score of {100 * option.score.stress:.1f} and a competition penalty of "
@@ -418,18 +442,48 @@ def play_step() -> None:
     )
 
 
+def banner(name: str, draft: builder.Draft | None, path: Path | None) -> None:
+    """The hologram shows the open timetable in the control room, and the plan before that."""
+    result = st.session_state.get("result")
+    if result and st.session_state.get("step") == STEPS[2]:
+        shown = st.session_state.get("show") or st.session_state.get("shown")
+        shown = shown if shown in result["timetables"] else next(iter(result["timetables"]))
+        option, scorer = result["timetables"][shown], result["scorer"]
+        inst = scorer.inst
+        in_class = (scorer.members @ inst.occupied(option.plan) > 0).sum(axis=0)
+        look.hologram(
+            f"Calm level {coach.calm(scorer.model, option.score.stress):.0f}",
+            f"{shown}. The height of a tower is the number of groups in class. Amber marks the busiest time. "
+            "Drag to turn it.",
+            [(0, "clashes"), (int(option.plan.sum()), "lessons placed"), (len(inst.curricula), "groups")],
+            DAY_NAMES[: inst.days], inst.slots, in_class.reshape(inst.days, inst.slots).tolist())
+        return
+    if draft:
+        lessons, groups, teachers, rooms = builder.totals(draft)
+        days, slots = draft.days, draft.slots
+    else:
+        lessons, groups, teachers, rooms, days, slots = size_of(path)
+    look.hologram(
+        "Timetable Core", "Builds a week without clashes, predicts its stress and shows you how to lower it.",
+        [(lessons, "lessons"), (groups, "groups"), (teachers, "teachers"), (rooms, "rooms")],
+        DAY_NAMES[:days], slots, None)
+
+
 def main() -> None:
-    st.set_page_config(page_title="Timetable Quest", page_icon=":material/calendar_month:", layout="wide",
+    st.set_page_config(page_title="Timetable Core", page_icon=":material/hub:", layout="wide",
                        initial_sidebar_state="collapsed")
     if "go" in st.session_state:
         st.session_state.step = st.session_state.pop("go")
     st.html(look.CSS)
-    if st.session_state.get("step") != STEPS[2]:  # there, the board is the picture
-        st.html(look.HERO)
-    lessons, rules, game = st.tabs(STEPS, key="step", on_change="rerun")
+    top = st.container()  # filled last, when the numbers for it are known
+    lessons, rules, room = st.tabs(STEPS, key="step", on_change="rerun")
     with rules:  # first, because the start panel reads the strengths
         rules_step()
     with lessons:
-        start_panel(*lessons_step())
-    with game:
-        play_step()
+        chosen = lessons_step()
+    with top:
+        banner(*chosen[:3])
+    with lessons:
+        start_panel(*chosen)
+    with room:
+        control_room()

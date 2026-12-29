@@ -11,6 +11,7 @@ from timetabler import builder
 def test_the_example_is_possible_and_becomes_a_problem():
     draft = builder.example()
     assert builder.check(draft) == []
+    assert builder.totals(draft) == (35, 4, 9, 5)
     inst = builder.build(draft)
     assert sum(c.lectures for c in inst.courses) == draft.lessons["Lessons a week"].sum()
     assert inst.curricula["CS-1"][0] == "Mathematics_1" and len(inst.curricula) == 4

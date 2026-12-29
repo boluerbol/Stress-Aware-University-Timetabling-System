@@ -6,14 +6,15 @@ showEmailPrompt = false
 maxUploadSize = 5
 
 [theme]
-base = "light"
-primaryColor = "#d4372c"
-backgroundColor = "#ffffff"
-secondaryBackgroundColor = "#ffffff"
-textColor = "#14213d"
-borderColor = "#c4dced"
-font = "Nunito:https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;900&display=swap, sans-serif"
-headingFont = "Nunito:https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;900&display=swap, sans-serif"
-headingFontWeights = [900, 900, 800]
-baseRadius = "0.9rem"
-buttonRadius = "0.9rem"
+base = "dark"
+primaryColor = "#4fdcff"
+backgroundColor = "#050c15"
+secondaryBackgroundColor = "#0b1a29"
+textColor = "#dcf1fa"
+borderColor = "#1f4a61"
+dataframeHeaderBackgroundColor = "#0b1a29"
+font = "'IBM Plex Sans':https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap, sans-serif"
+headingFont = "'Exo 2':https://fonts.googleapis.com/css2?family=Exo+2:wght@500;600;700&display=swap, sans-serif"
+headingFontWeights = [600, 600, 600]
+baseRadius = "0.3rem"
+buttonRadius = "0.3rem"
