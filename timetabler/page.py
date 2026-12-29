@@ -421,7 +421,7 @@ def control_room() -> None:
             undo(result)
             st.rerun()
     option = timetables[shown]
-    left, right = st.columns([2.6, 1], gap="medium")
+    left, right = st.container(key="desk").columns([2.6, 1], gap="medium")
     with left:
         # A new key after every move, so that the board starts with nothing in hand.
         moved = look.board(tiles(result, option, weeks[who]), DAY_NAMES[: inst.days], result["times"],

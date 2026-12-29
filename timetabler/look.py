@@ -25,6 +25,8 @@ CSS = """
 [data-testid="stBaseButton-primary"]:disabled { box-shadow: none; }
 [data-testid="stTab"] p { font: 600 1.12rem "Exo 2", sans-serif; }
 [data-testid="stProgress"] [role="progressbar"] div div { box-shadow: 0 0 16px #4fdcff; }
+@media (max-width: 1150px) { .st-key-desk [data-testid="stHorizontalBlock"] { flex-wrap: wrap; }
+  .st-key-desk [data-testid="stColumn"] { flex: 1 1 100%; min-width: 100%; } }
 .place { display: flex; align-items: center; gap: 16px; }
 .dial { --p: 0; --c: #4fdcff; position: relative; flex: none; width: 108px; height: 108px; display: grid; place-items: center; }
 .dial::before { content: ""; position: absolute; inset: 0; border-radius: 50%;
@@ -169,8 +171,7 @@ button:hover { border-color: #4fdcff; color: #4fdcff; } button:focus-visible { o
 
 BOARD_CSS = """
 .wrap { overflow-x: auto; padding-bottom: 8px; font-family: var(--st-font); color: #dcf1fa; }
-.board { display: grid; gap: 5px; min-width: 620px; }
-@media (max-width: 700px) { .board { min-width: 740px; } }
+.board { display: grid; gap: 5px; min-width: 700px; }
 .head, .time { text-align: center; padding: 6px 2px; }
 .head { font: 600 17px "Exo 2", sans-serif; color: #4fdcff; }
 .time { align-self: center; font-size: 13px; font-weight: 500; white-space: nowrap; color: #a9c9d8; }
