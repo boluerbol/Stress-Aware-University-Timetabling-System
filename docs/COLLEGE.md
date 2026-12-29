@@ -79,7 +79,7 @@ goals of the search, see below.
 
 ## Results
 
-The author, who teaches at the college, looked at the first timetables and found
+The author looked at the first timetables and found
 them worse than the one in use. They were right. The search looked only at the
 stress score, so groups stayed late and teachers waited between lessons. The author
 asked that students go home early. Now the search has three goals: a calm week, an
