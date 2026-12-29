@@ -89,28 +89,32 @@ early end of the day, and short gaps for groups and teachers. The last two are
 120 seconds on 29 December 2026 on a 4-core cloud machine, all three goals at the
 app's usual importance of 10, teachers only on their current days:
 
-| | In use | Before: calm only (60 s) | **Now: three goals** |
-| --- | --- | --- | --- |
-| Stress (lower is better) | 56.8 | 53.9 | **56.3** |
-| Classes calmer / worse than now | | 31 / 4 | 20 / 15 |
-| Average end of a day | 14:51 | 15:26 | **14:06** |
-| Days that end after 15:10 | 34 of 143 | 101 of 157 | **25 of 165** |
-| Days that end at 16:40 | 10 | 33 | **0** |
-| Free slots between lessons a week, average class | 0.3 | 2.4 | **0.2** |
-| Free slots between lessons a week, average teacher | 1.5 | 3.2 | **0.8** |
+| | In use | Calm only (60 s) | Three goals, from nothing | **Three goals, from the timetable in use** |
+| --- | --- | --- | --- | --- |
+| Stress (lower is better) | 56.8 | 53.9 | 56.4 | **55.9** |
+| Classes calmer / worse than now | | 31 / 4 | 19 / 14 | **23 / 10** |
+| Average end of a day | 14:51 | 15:26 | 14:16 | **14:11** |
+| Days that end after 15:10 | 34 of 143 | 101 of 157 | 30 of 167 | **15 of 164** |
+| Days that end at 16:40 | 10 | 33 | 2 | **2** |
+| Free slots between lessons a week, average class | 0.3 | 2.4 | 0.2 | **0.2** |
+| Free slots between lessons a week, average teacher | 1.5 | 3.2 | 0.9 | **0.4** |
+| Lessons that move | | 93% | 90% | **82%** |
 
+- **Improving the timetable in use works best.** The app does this for the college
+  unless you switch it off. Then both approaches start from nothing. That is the
+  comparison of the two approaches, but its result changes more from run to run: an earlier
+  run on a laptop had 41 late days and a stress of 56.9, no better than the timetable in use.
 - **The goals pull against each other.** A break in the middle of the day makes a
   week calmer in the model, but the day ends later. So most of the calm that the
-  search gained before is gone, and the new timetable is only slightly calmer than
-  the one in use. The sliders in the app decide what matters more.
-- **The price is more days with lessons:** 165 instead of 143 for all classes
+  search gained before is gone. The sliders in the app decide what matters more.
+- **The price is more days with lessons:** 164 instead of 143 for all classes
   together, so a class comes on 4.7 days instead of 4.1. The days are shorter.
 - The classes that started in 2026 have 40 or 41 periods a week. They need about 8 a
   day, so 15:10 is as early as they can go home on most days.
-- With 13 changed assumptions about stress, it was calmer than the timetable in
-  use 12 times, and equal when long days do not matter.
-- A short search is not enough here. After 10 seconds, stress was still above the
-  timetable in use, and more days ended late. The app starts with 2 minutes for this problem.
+- With 12 of 13 changed assumptions about stress, it stays calmer than the timetable
+  in use. If long days do not matter, it is 0.2 points worse.
+- Results differ a little from run to run. Another run in the app had 22 late days and
+  a stress of 55.8. It starts with 2 minutes for this problem, because 10 seconds are not enough.
 
 **Calm as the only goal.** Every option passed the independent clash checker, and so did the current
 timetable. Runs of 120 seconds on 29 December 2026, with all ten features of

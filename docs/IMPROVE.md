@@ -21,8 +21,8 @@ hours, special rooms and teachers' gaps were on this list and are done.
 5. **Lunch break.** A break between two slots counts as rest, but nothing
    keeps a lesson from running across it, as many do at the college now.
 
-- **Start from the timetable in use.** The search starts from nothing. For a real
-  college it could begin with the timetable it has, and move fewer lessons.
+- **Move fewer lessons.** Even when the search starts from the timetable in use, it
+  moves most lessons. A cost for every moved lesson would make it easier to accept.
 
 ## The search
 

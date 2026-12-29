@@ -56,7 +56,7 @@ A person can also ask for an early end of the day and for short gaps, each with 
 importance from 0 to 20. Both approaches then add this to the cost:
 
 - **Going home early:** for each class, importance × 500 × the average over the week
-  of (last slot / slots in a day)⁵. The high power makes the last slots expensive, so
+  of (last slot / slots in a day)⁸. The high power makes the last slots expensive, so
   one very late day costs more than two that end a little later.
 - **Short gaps:** for each class and each teacher, importance × 100 × gap × (1 + gap) / 4
   for every day, where the gap is counted in lectures. One long wait costs more than
